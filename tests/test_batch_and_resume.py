@@ -83,3 +83,19 @@ def test_audio_usage_separates_modalities():
     usage = {"prompt_tokens": 110, "completion_tokens": 3,
              "prompt_tokens_details": {"audio_tokens": 100}}
     assert api._usage_cost(usage, "gpt-audio-1.5") == pytest.approx((10 * 2.5 + 100 * 32 + 3 * 10) / 1e6)
+
+
+def test_model_change_warns_and_keeps_history_until_reset(tmp_path):
+    from gabriel.tasks._run_utils import load_run_metadata, update_run_metadata
+
+    args = (str(tmp_path), "ratings")
+    update_run_metadata(*args, model="gpt-5.6-luna")
+    for _ in range(2):
+        with pytest.warns(UserWarning, match="Model mismatch"):
+            update_run_metadata(*args, model="gpt-6-luna")
+    meta = load_run_metadata(*args, reset_files=False)
+    assert meta["requested_models"] == ["gpt-5.6-luna", "gpt-6-luna"]
+    assert meta["model"] == "gpt-6-luna"
+    load_run_metadata(*args, reset_files=True)
+    update_run_metadata(*args, model="gpt-6-luna")
+    assert "requested_models" not in load_run_metadata(*args, reset_files=False)

@@ -228,7 +228,11 @@ can make the invoice differ. Check the [pricing page](https://developers.openai.
 
 Pin the model and package version for longitudinal studies. Use separate save
 directories for different models or rubrics so old checkpoints do not substitute
-for fresh responses after upgrading.
+for fresh responses after upgrading. Tasks using run metadata warn and continue
+when recorded model IDs differ. They preserve the requested IDs in metadata,
+reuse completed rows, and use the new model for pending calls. Older runs
+without model metadata cannot be checked. Loading a saved table with `df=None`
+does not initiate a new run.
 
 ## Custom prompts and model routing
 

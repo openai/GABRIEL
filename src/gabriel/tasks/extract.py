@@ -8,6 +8,7 @@ from typing import Any, DefaultDict, Dict, List, Optional, Set, Tuple
 
 import pandas as pd
 
+from .._models import LUNA
 from ..core.prompt_template import PromptTemplate, resolve_template
 from ..utils.openai_utils import get_all_responses
 from ..utils import (
@@ -34,7 +35,7 @@ class ExtractConfig:
     attributes: Dict[str, str]
     save_dir: str = "extraction"
     file_name: str = "extraction.csv"
-    model: str = "gpt-5.6-luna"
+    model: str = LUNA
     n_parallels: int = 650
     n_runs: int = 1
     use_dummy: bool = False

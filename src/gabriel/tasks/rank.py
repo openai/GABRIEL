@@ -67,6 +67,7 @@ from gabriel.utils import (
     warn_if_modality_mismatch,
 )
 from gabriel.utils.logging import announce_prompt_rendering
+from .._models import LUNA
 from .rate import Rate, RateConfig
 from ._attribute_utils import load_persisted_attributes
 from ._run_utils import (
@@ -192,7 +193,7 @@ class RankConfig:
     matches_per_round: int = 5
     power_matching: bool = True
     learning_rate: float = 0.1
-    model: str = "gpt-5.6-luna"
+    model: str = LUNA
     n_parallels: int = 650
     use_dummy: bool = False
     save_dir: str = os.path.expanduser("~/Documents/runs")

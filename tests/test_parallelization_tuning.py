@@ -284,7 +284,6 @@ def test_periodic_status_update_reports_p90_and_tps_in_requested_order(
     tmp_path, monkeypatch, capsys
 ):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setattr(openai_utils, "_ensure_runtime_dependencies", lambda **_: None)
     monkeypatch.setattr(
         openai_utils,
         "_get_rate_limit_headers",

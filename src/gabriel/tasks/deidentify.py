@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from .._models import TERRA
 from ..core.prompt_template import PromptTemplate, resolve_template
 from ..utils import safest_json
 from ..utils.openai_utils import get_all_responses
@@ -25,7 +26,7 @@ from ..utils.file_utils import save_dataframe_with_fallback
 class DeidentifyConfig:
     """Configuration for :class:`Deidentifier`."""
 
-    model: str = "gpt-5.6-terra"
+    model: str = TERRA
     n_parallels: int = 650
     save_dir: str = "deidentify"
     file_name: str = "deidentified.csv"

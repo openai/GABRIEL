@@ -16,6 +16,7 @@ from gabriel.utils.file_utils import save_dataframe_with_fallback
 from gabriel.utils.logging import announce_prompt_rendering
 from gabriel.utils.openai_utils import get_all_responses, response_to_text
 from gabriel.utils.parsing import safe_json
+from .._models import SOL
 from ._run_utils import (
     hash_identifier,
     load_run_metadata,
@@ -32,9 +33,9 @@ class PollConfig:
     file_name: str = "poll_results.csv"
     seed_file_name: str = "poll_seeds.csv"
     persona_file_name: str = "poll_personas.csv"
-    seed_model: str = "gpt-5.6-sol"
-    persona_model: str = "gpt-5.6-sol"
-    poll_model: str = "gpt-5.6-sol"
+    seed_model: str = SOL
+    persona_model: str = SOL
+    poll_model: str = SOL
     n_parallels: int = 650
     num_personas: int = 1000
     entities_per_generation: int = 50

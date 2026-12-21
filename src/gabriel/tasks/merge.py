@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 from scipy.cluster.vq import kmeans2
 
+from .._models import LUNA
 from ..core.prompt_template import PromptTemplate, resolve_template
 from ..utils.openai_utils import get_all_responses
 from ..utils import safest_json, safe_json, get_all_embeddings
@@ -28,7 +29,7 @@ class MergeConfig:
 
     save_dir: str = "merge"
     file_name: str = "merge_responses.csv"
-    model: str = "gpt-5.6-luna"
+    model: str = LUNA
     n_parallels: int = 650
     n_runs: int = 1
     use_dummy: bool = False

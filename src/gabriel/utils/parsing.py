@@ -8,10 +8,12 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import pandas as pd
 
+from .._models import TERRA
+
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.S)
 
 # model used when an LLM is required to reformat malformed JSON
-JSON_LLM_MODEL = os.getenv("JSON_LLM_MODEL", "gpt-5.6-terra")
+JSON_LLM_MODEL = os.getenv("JSON_LLM_MODEL", TERRA)
 
 
 def _parse_json(txt: Any) -> Union[dict, list]:
@@ -192,7 +194,7 @@ async def clean_json_df(
     columns: List[str],
     *,
     id_col: str,
-    model: str = "gpt-5.6-terra",
+    model: str = TERRA,
     exclude_valid_json: bool = False,
     save_path: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
@@ -212,7 +214,7 @@ async def clean_json_df(
         raised if the column is missing or contains duplicate values.
     model:
         Model name passed to :func:`get_all_responses` when attempting to
-        repair invalid JSON. Defaults to ``"gpt-5.6-terra"``.
+        repair invalid JSON. Defaults to ``"gpt-6.1-terra"``.
     reasoning_effort:
         Reasoning effort level forwarded to the model.
     reasoning_summary:

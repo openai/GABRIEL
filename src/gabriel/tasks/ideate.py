@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from .._models import TERRA
 from gabriel.core.prompt_template import PromptTemplate, resolve_template
 from gabriel.utils.openai_utils import (
     _discard_deprecated_max_output_tokens,
@@ -67,7 +68,7 @@ class IdeateConfig:
 
     save_dir: str = os.path.expanduser("~/Documents/runs")
     file_name: str = "ideation.csv"
-    model: str = "gpt-5.6-terra"
+    model: str = TERRA
     ranking_model: Optional[str] = None
     n_parallels: int = 650
     n_ideas: int = 1000

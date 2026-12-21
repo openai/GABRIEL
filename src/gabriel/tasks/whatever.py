@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional, Union
 
 import pandas as pd
 
+from .._models import TERRA
 from ..utils import load_audio_inputs, load_image_inputs
 from ..utils.openai_utils import get_all_responses, response_to_text
 from ..utils.parsing import safe_json
@@ -25,7 +26,7 @@ class WhateverConfig:
 
     save_dir: str = "whatever"
     file_name: str = "custom_prompt_responses.csv"
-    model: str = "gpt-5.6-terra"
+    model: str = TERRA
     json_mode: bool = False
     web_search: Optional[bool] = None
     web_search_filters: Optional[Dict[str, Any]] = None

@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
 
+from .._models import SOL
 from gabriel.core.prompt_template import PromptTemplate, resolve_template
 from gabriel.tasks.deduplicate import Deduplicate, DeduplicateConfig
 from gabriel.utils import safest_json
@@ -26,7 +27,7 @@ class SeedConfig:
     instructions: str
     save_dir: str = os.path.expanduser("~/Documents/runs")
     file_name: str = "seed_entities.csv"
-    model: str = "gpt-5.6-sol"
+    model: str = SOL
     n_parallels: int = 650
     num_entities: int = 1000
     entities_per_generation: int = 50

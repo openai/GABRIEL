@@ -2798,8 +2798,8 @@ def line_plot(
     else:
         # try to coerce numeric; if that fails, leave as-is
         try:
-            work[x] = pd.to_numeric(work[x], errors='ignore')
-        except Exception:
+            work[x] = pd.to_numeric(work[x])
+        except (TypeError, ValueError):
             pass
 
     # ---- represent everything as long: (x, _series, _value)

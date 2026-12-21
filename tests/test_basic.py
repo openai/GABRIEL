@@ -2679,3 +2679,12 @@ def test_cache_and_batch_cost_at_long_context_boundary(size):
     out = 10 * 5
     expected = (inp + out) if size == 272000 else (2 * inp + 1.5 * out)
     assert openai_utils._usage_cost(usage, "gpt-6.1-terra", 0.5) == pytest.approx(expected / 2e6)
+
+
+def test_fast_tier_matches_priority():
+    assert openai_utils._service_tier_price_multiplier("fast") == 2.0
+    params = openai_utils._build_params(
+        model="gpt-6-luna", input_data=[], temperature=0.9,
+        max_output_tokens=None, service_tier="fast",
+    )
+    assert params["service_tier"] == "fast"

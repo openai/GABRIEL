@@ -724,7 +724,7 @@ class Ideate:
         if not pd.api.types.is_numeric_dtype(df_sorted[resolved]):
             df_sorted[resolved] = pd.to_numeric(df_sorted[resolved], errors="coerce")
         df_sorted = df_sorted.sort_values(by=resolved, ascending=False, na_position="last").copy()
-        df_sorted.reset_index(drop=True, inplace=True)
+        df_sorted = df_sorted.reset_index(drop=True)
         rank_col = f"{attr_key}_rank"
         positions: List[Optional[int]] = []
         counter = 1

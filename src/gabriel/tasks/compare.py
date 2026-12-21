@@ -251,5 +251,5 @@ class Compare:
 
         out_df = pd.DataFrame(records)
         if not out_df.empty:
-            out_df.set_index([circle_column_name, square_column_name], inplace=True)
+            out_df = out_df.set_index([circle_column_name, square_column_name])
         return out_df

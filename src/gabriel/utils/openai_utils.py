@@ -29,6 +29,7 @@ import contextlib
 import csv
 import functools
 import inspect
+import itertools
 import json
 import os
 from pathlib import Path
@@ -643,12 +644,30 @@ def _usage_cost(usage: Any, model: str, multiplier: float = 1.0) -> Optional[flo
     out = _safe_get(usage, "output_tokens") or _safe_get(usage, "completion_tokens") or 0
     details = _safe_get(usage, "input_tokens_details") or _safe_get(usage, "prompt_tokens_details")
     cached = _safe_get(details, "cached_tokens") or 0
+    writes = _safe_get(details, "cache_write_tokens") or 0
+    ttl = _safe_get(details, "cache_write_tokens_details")
+    extended = _safe_get(ttl, "ttl_12h_tokens") or 0
+    try:
+        inp, out, cached, writes, extended = map(int, (inp, out, cached, writes, extended))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if min(inp, out, cached, writes, extended) < 0 or cached + writes > inp or extended > writes:
+        return None
     bill_in = (inp - cached) * prices["input"] + cached * prices.get("cached_input", prices["input"])
     bill_out = out * prices["output"]
+    if model.lower().startswith("gpt-audio"):
+        output_details = _safe_get(usage, "completion_tokens_details")
+        try:
+            audio_in = int(_safe_get(details, "audio_tokens") or 0)
+            audio_out = int(_safe_get(output_details, "audio_tokens") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not (0 <= audio_in <= inp and 0 <= audio_out <= out):
+            return None
+        audio_rates = (10, 20) if model.lower().startswith("gpt-audio-mini") else (32, 64)
+        bill_in += audio_in * (audio_rates[0] - prices["input"])
+        bill_out += audio_out * (audio_rates[1] - prices["output"])
     if model.lower().startswith(("gpt-6", "gpt-5.6")):
-        writes = _safe_get(details, "cache_write_tokens") or 0
-        ttl = _safe_get(details, "cache_write_tokens_details")
-        extended = _safe_get(ttl, "ttl_12h_tokens") or 0
         # Writes already count as input. Add just the premium.
         bill_in += (0.25 * (writes - extended) + 1.5 * extended) * prices["input"]
         if inp > 272_000:
@@ -2411,11 +2430,8 @@ def _ser(x: Any) -> Optional[str]:
     """Serialize Python objects deterministically."""
     if x is None:
         return None
-    try:
-        if pd.isna(x):
-            return None
-    except Exception:
-        pass
+    if pd.api.types.is_scalar(x) and pd.isna(x):
+        return None
     return json.dumps(x, ensure_ascii=False)
 
 
@@ -4205,7 +4221,7 @@ async def get_all_responses(
     if loaded_from_checkpoint:
         if message_verbose:
             print(f"Reading from existing files at {save_path}...")
-        df = pd.read_csv(save_path)
+        df = pd.read_csv(save_path, converters={"Identifier": str})
         df = df.drop_duplicates(subset=["Identifier"], keep="last")
         checkpoint_identifiers = set(df["Identifier"].astype(str))
         df["Response"] = df["Response"].apply(_de)
@@ -4284,7 +4300,8 @@ async def get_all_responses(
             cols.insert(7, "Reasoning Summary")
         df = pd.DataFrame(columns=cols)
         done = set()
-    written_identifiers: Set[str] = set(df["Identifier"].astype(str)) if not df.empty else set()
+    written_identifiers: Set[str] = set(done)
+    failed_identifiers = checkpoint_identifiers - done
     requested_identifiers = [str(i) for i in identifiers]
     pricing = _lookup_model_pricing(model)
     cost_multiplier = pricing["batch"] if use_batch and pricing else service_tier_multiplier
@@ -4295,6 +4312,10 @@ async def get_all_responses(
         nonlocal csv_columns
         if csv_columns is None:
             csv_columns = list(frame.columns)
+            if not use_batch and "Response IDs" not in csv_columns:
+                csv_columns.append("Response IDs")
+            if reasoning_summary is not None and "Reasoning Summary" not in csv_columns:
+                csv_columns.append("Reasoning Summary")
             if pricing and "Cost" not in csv_columns:
                 csv_columns.append("Cost")
         return frame.reindex(columns=csv_columns)
@@ -4630,6 +4651,8 @@ async def get_all_responses(
             if df.empty:
                 df = batch_df.reset_index(drop=True)
             else:
+                if failed_identifiers:
+                    df = df[~df["Identifier"].astype(str).isin(batch_df["Identifier"].astype(str))]
                 df = pd.concat([df, batch_df], ignore_index=True)
             written_identifiers.update(batch_df["Identifier"].astype(str))
 
@@ -4786,15 +4809,13 @@ async def get_all_responses(
                     batches.append(current_batch)
                 state["batches"] = []
                 for batch_tasks in batches:
-                    with tempfile.NamedTemporaryFile(
-                        delete=False, suffix=".jsonl"
-                    ) as tmp:
+                    with tempfile.NamedTemporaryFile(suffix=".jsonl") as tmp:
                         for obj in batch_tasks:
-                            tmp.write(json.dumps(obj).encode("utf-8") + b"\n")
-                        input_filename = tmp.name
-                    uploaded = await client.files.create(
-                        file=open(input_filename, "rb"), purpose="batch"
-                    )
+                            tmp.write(json.dumps(obj, ensure_ascii=False).encode("utf-8") + b"\n")
+                        tmp.seek(0)
+                        uploaded = await client.files.create(
+                            file=("batch.jsonl", tmp.file, "application/jsonl"), purpose="batch"
+                        )
                     batch = await client.batches.create(
                         input_file_id=uploaded.id,
                         endpoint="/v1/responses",
@@ -4832,7 +4853,7 @@ async def get_all_responses(
                     error_file_id = job.error_file_id
                     logger.info(f"Batch {bid} completed. Downloading results...")
                     try:
-                        file_response = await client.files.content(output_file_id)
+                        file_response = await client.files.content(output_file_id) if output_file_id else ""
                     except Exception as exc:
                         logger.warning(
                             f"Failed to download output file for batch {bid}: {exc}"
@@ -4862,7 +4883,7 @@ async def get_all_responses(
                         logger.warning(f"No data found in output file for batch {bid}.")
                         unfinished_batches.remove(b)
                         continue
-                    errors: Dict[str, Any] = {}
+                    err_text = None
                     if error_file_id:
                         try:
                             err_response = await client.files.content(error_file_id)
@@ -4892,14 +4913,7 @@ async def get_all_responses(
                                     )
                             except Exception:
                                 err_text = None
-                            if err_text:
-                                for line in err_text.splitlines():
-                                    try:
-                                        rec = json.loads(line)
-                                        errors[rec.get("custom_id")] = rec.get("error")
-                                    except Exception:
-                                        pass
-                    for line in text_data.splitlines():
+                    for line in itertools.chain(text_data.splitlines(), (err_text or "").splitlines()):
                         try:
                             rec = json.loads(line)
                         except Exception:
@@ -4908,7 +4922,7 @@ async def get_all_responses(
                         if not ident:
                             continue
                         if rec.get("response") is None:
-                            err = rec.get("error") or errors.get(ident)
+                            err = rec.get("error")
                             row = {
                                 "Identifier": ident,
                                 "Response": None,
@@ -4975,35 +4989,19 @@ async def get_all_responses(
                                             if isinstance(content, str):
                                                 resp_text = content
                                                 break
-                                    if resp_text is None and isinstance(
-                                        obj.get("output"), list
-                                    ):
-                                        out_list = obj.get("output")
-                                        for item in out_list:
-                                            if not isinstance(item, dict):
-                                                continue
-                                            content_list = item.get("content")
-                                            if isinstance(content_list, list):
-                                                for piece in content_list:
-                                                    if (
-                                                        isinstance(piece, dict)
-                                                        and "text" in piece
-                                                    ):
-                                                        txt = piece.get("text")
-                                                        if isinstance(txt, str):
-                                                            resp_text = txt
-                                                            break
-                                                if resp_text is not None:
-                                                    break
-                                            if resp_text is None and isinstance(
-                                                item.get("text"), str
-                                            ):
-                                                resp_text = item["text"]
-                                                break
-                                            if resp_text is not None:
-                                                break
-                                        if resp_text is not None:
-                                            break
+                            # Raw Responses JSON has output messages and no choices.
+                            pieces = []
+                            for item in obj.get("output") or []:
+                                if not isinstance(item, dict) or item.get("type") == "reasoning":
+                                    continue
+                                for part in item.get("content") or []:
+                                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+                                        pieces.append(part["text"])
+                                if isinstance(item.get("text"), str):
+                                    pieces.append(item["text"])
+                            if pieces:
+                                resp_text = "".join(pieces)
+                                break
                         for obj in search_objs:
                             out_list = obj.get("output")
                             if isinstance(out_list, list):
@@ -5022,6 +5020,12 @@ async def get_all_responses(
                                                     break
                                 if summary_text is not None:
                                     break
+                        error = rec.get("error") or _safe_get(candidate, "error")
+                        if not error and (
+                            not resp_text or _safe_get(candidate, "status") in {"failed", "incomplete", "cancelled"}
+                            or (_safe_get(resp_obj, "status_code") or 200) >= 400
+                        ):
+                            error = "Batch response did not contain a completed text answer."
                         row = {
                             "Identifier": ident,
                             "Response": [resp_text],
@@ -5034,12 +5038,14 @@ async def get_all_responses(
                             "Reasoning Effort": get_response_kwargs.get(
                                 "reasoning_effort", reasoning_effort
                             ),
-                            "Successful": True,
-                            "Error Log": [],
+                            "Successful": not bool(error),
+                            "Error Log": [error] if error else [],
                         }
                         if reasoning_summary is not None:
                             row["Reasoning Summary"] = summary_text
                         completed_rows.append(row)
+                    _append_results(completed_rows)
+                    completed_rows.clear()
                     unfinished_batches.remove(b)
                     state["batches"] = [
                         bb
@@ -5721,6 +5727,8 @@ async def get_all_responses(
                 if df.empty:
                     df = batch_df.reset_index(drop=True)
                 else:
+                    if failed_identifiers:
+                        df = df[~df["Identifier"].astype(str).isin(batch_df["Identifier"].astype(str))]
                     df = pd.concat([df, batch_df], ignore_index=True)
                 written_identifiers.update(batch_df["Identifier"].astype(str))
             results = []
@@ -6402,7 +6410,7 @@ async def get_all_responses(
                         tier = _safe_get(item, "service_tier")
                         multiplier = (
                             _service_tier_price_multiplier(tier)
-                            if tier in VALID_SERVICE_TIERS else cost_multiplier
+                            if isinstance(tier, str) and tier in VALID_SERVICE_TIERS else cost_multiplier
                         )
                         costs.append(_usage_cost(_safe_get(item, "usage"), model, multiplier))
                     if costs and all(cost is not None for cost in costs):

@@ -2573,10 +2573,13 @@ def box_plot(
 
     bp = ax.boxplot(
         value_arrays,
-        labels=[textwrap.fill(str(label), wrap_width) for label in labels_list],
         patch_artist=True,
         notch=notch,
         showfliers=showfliers,
+    )
+    ax.set_xticks(
+        range(1, len(labels_list) + 1),
+        labels=[textwrap.fill(str(label), wrap_width) for label in labels_list],
     )
 
     cmap_obj = plt.get_cmap(cmap)

@@ -1448,12 +1448,12 @@ _COLAB_STYLE = """
 </script>
 """
 
-def _build_style_overrides(
+def _build_viewer_style(
     font_scale: float = 1.0,
     font_family: Optional[str] = None,
     color_mode: str = "auto",
 ) -> str:
-    """Return additional CSS overrides based on user preferences."""
+    """Return the base CSS with optional font and color adjustments."""
 
     fragments: List[str] = []
 
@@ -1465,10 +1465,13 @@ def _build_style_overrides(
         scale = 1.0
     scale = max(0.6, min(2.5, scale))
 
+    style = _COLAB_STYLE
     if not math.isclose(scale, 1.0, rel_tol=1e-3):
-        for selector, base_size in _FONT_SIZE_OVERRIDES.items():
-            scaled = max(8.0, min(48.0, base_size * scale))
-            fragments.append(f"{selector} {{ font-size: {scaled:.2f}px; }}")
+        def scale_size(match: re.Match) -> str:
+            size = max(8.0, min(48.0, float(match.group(1)) * scale))
+            return f"font-size: {size:.2f}px"
+
+        style = re.sub(r"font-size:\s*([0-9.]+)px", scale_size, style)
 
     if font_family:
         preferred = str(font_family).strip()
@@ -1486,9 +1489,9 @@ def _build_style_overrides(
         fragments.append(".gabriel-codify-viewer { color-scheme: dark; }")
 
     if not fragments:
-        return ""
+        return style
 
-    return "<style>" + "".join(fragments) + "</style>"
+    return style + "<style>" + "".join(fragments) + "</style>"
 
 
 def _normalize_header_columns(
@@ -2337,7 +2340,7 @@ def _render_passage_viewer(
         else (" gabriel-theme-dark" if color_choice == "dark" else "")
     )
 
-    style_html = _COLAB_STYLE + _build_style_overrides(
+    style_html = _build_viewer_style(
         font_scale=font_scale,
         font_family=font_family,
         color_mode=color_choice,

@@ -25,12 +25,12 @@ import gabriel
 
 
 def test_rate_classify_rank_and_extract_default_to_luna():
-    assert RateConfig(attributes={"score": ""}).model == "gpt-5.6-luna"
-    assert ClassifyConfig(labels={"label": ""}).model == "gpt-5.6-luna"
-    assert RankConfig(attributes={"score": ""}).model == "gpt-5.6-luna"
-    assert ExtractConfig(attributes={"field": ""}).model == "gpt-5.6-luna"
+    assert RateConfig(attributes={"score": ""}).model == "gpt-6-luna"
+    assert ClassifyConfig(labels={"label": ""}).model == "gpt-6-luna"
+    assert RankConfig(attributes={"score": ""}).model == "gpt-6-luna"
+    assert ExtractConfig(attributes={"field": ""}).model == "gpt-6-luna"
     for function in (gabriel.rate, gabriel.classify, gabriel.rank, gabriel.extract):
-        assert inspect.signature(function).parameters["model"].default == "gpt-5.6-luna"
+        assert inspect.signature(function).parameters["model"].default == "gpt-6-luna"
 
 
 def test_decide_default_max_output_tokens_warns_and_ignores_user_choice():
@@ -71,7 +71,7 @@ def test_normalise_web_search_filters_sets_default_location_type():
 def test_build_params_warns_and_drops_deprecated_max_output_tokens():
     with pytest.warns(FutureWarning, match="deprecated and ignored"):
         params = openai_utils._build_params(
-            model="gpt-5.6-terra",
+            model="gpt-6.1-terra",
             input_data=[{"role": "user", "content": "hello"}],
             max_output_tokens=123,
             temperature=0.9,
@@ -82,7 +82,7 @@ def test_build_params_warns_and_drops_deprecated_max_output_tokens():
 
 def test_build_params_preserves_json_mode_without_schema():
     params = openai_utils._build_params(
-        model="gpt-5.6-terra",
+        model="gpt-6.1-terra",
         input_data=[{"role": "user", "content": "hello"}],
         max_output_tokens=None,
         temperature=0.9,
@@ -100,7 +100,7 @@ def test_build_params_uses_named_strict_structured_output_schema():
         "additionalProperties": False,
     }
     params = openai_utils._build_params(
-        model="gpt-5.6-terra",
+        model="gpt-6.1-terra",
         input_data=[{"role": "user", "content": "hello"}],
         max_output_tokens=None,
         temperature=0.9,
@@ -334,7 +334,7 @@ def test_lookup_model_pricing_supports_gpt_audio_1_5():
         ),
         (
             "gpt-5.6-luna-preview",
-            {"input": 1.00, "cached_input": 0.10, "output": 6.00, "batch": 0.5},
+            {"input": 0.20, "cached_input": 0.02, "output": 1.20, "batch": 0.5},
         ),
     ],
 )
@@ -2489,7 +2489,7 @@ def test_ideate_api_routes_embedding_overrides_to_seed_and_dedup(monkeypatch, tm
 
     assert len(result) == 1
     assert captured["topic"] == "AI policy"
-    assert captured["model"] == "gpt-5.6-terra"
+    assert captured["model"] == "gpt-6.1-terra"
     assert captured["seed_deduplicate"] is False
     assert "embedding_fn" not in captured["generation_kwargs"]
     assert "get_all_embeddings_fn" not in captured["generation_kwargs"]
@@ -2649,3 +2649,42 @@ def test_ideate_scrubs_nested_output_caps_once_without_mutating_inputs(
     assert seed_config_updates["max_output_tokens"] == 20
     assert seed_run_kwargs["max_output_tokens"] == 30
     assert rank_config_updates["rate_kwargs"]["max_output_tokens"] == 40
+
+
+@pytest.mark.parametrize(("model", "inp", "out"), [
+    ("gpt-6-luna", 0.10, 0.50),
+    ("gpt-6.1-terra", 1, 5),
+    ("gpt-6.2-sol", 2, 10),
+    ("gpt-6.3-astra", 8, 40),
+])
+def test_current_models(model, inp, out):
+    usage = {"input_tokens": 100, "output_tokens": 200,
+             "output_tokens_details": {"reasoning_tokens": 150}}
+    assert openai_utils._usage_cost(usage, model) == pytest.approx((100 * inp + 200 * out) / 1e6)
+    params = openai_utils._build_params(
+        model=model, input_data=[], temperature=0.9, max_output_tokens=None,
+        json_mode=True, reasoning_effort="low",
+    )
+    assert "temperature" not in params
+    assert params["reasoning"] == {"effort": "low"}
+    assert params["text"]["format"]["type"] == "json_object"
+
+
+@pytest.mark.parametrize("size", [272000, 272001])
+def test_cache_and_batch_cost_at_long_context_boundary(size):
+    usage = {"input_tokens": size, "output_tokens": 10,
+             "input_tokens_details": {"cached_tokens": 1000, "cache_write_tokens": 300,
+                                      "cache_write_tokens_details": {"ttl_12h_tokens": 200}}}
+    inp = size - 1300 + 1000 * 0.05 + 100 * 1.25 + 200 * 2.5
+    out = 10 * 5
+    expected = (inp + out) if size == 272000 else (2 * inp + 1.5 * out)
+    assert openai_utils._usage_cost(usage, "gpt-6.1-terra", 0.5) == pytest.approx(expected / 2e6)
+
+
+def test_fast_tier_matches_priority():
+    assert openai_utils._service_tier_price_multiplier("fast") == 2.0
+    params = openai_utils._build_params(
+        model="gpt-6-luna", input_data=[], temperature=0.9,
+        max_output_tokens=None, service_tier="fast",
+    )
+    assert params["service_tier"] == "fast"

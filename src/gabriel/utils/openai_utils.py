@@ -28,8 +28,8 @@ import asyncio
 import contextlib
 import csv
 import functools
-import importlib.util
 import inspect
+import itertools
 import json
 import os
 from pathlib import Path
@@ -37,8 +37,6 @@ import random
 import re
 import tempfile
 import time
-import subprocess
-import sys
 import textwrap
 import warnings
 from typing import (
@@ -58,6 +56,7 @@ from collections import defaultdict, deque
 from collections.abc import Iterable
 import pickle
 
+from .._models import TERRA
 from gabriel.utils.logging import get_logger, set_log_level
 import logging
 import math
@@ -76,7 +75,6 @@ logger = get_logger(__name__)
 # Track whether the verbose usage sheet has been shown to avoid repeating the
 # static "info sheet" content on subsequent runs.
 _USAGE_SHEET_PRINTED = False
-_DEPENDENCIES_VERIFIED = False
 
 _MAX_OUTPUT_TOKENS_DEPRECATION_MESSAGE = (
     "`max_output_tokens` is deprecated and ignored by GABRIEL; it no longer "
@@ -485,11 +483,20 @@ MODEL_PRICING: Dict[str, Dict[str, float]] = {
         "batch": 0.5,
     },
     "gpt-5.2": {"input": 1.75, "cached_input": 0.175, "output": 14.00, "batch": 0.5},
+    # Standard short-context USD per million, developers.openai.com/api/docs/pricing
+    "gpt-6.3-astra": {"input": 8.00, "cached_input": 0.40, "output": 40.00, "batch": 0.5},
+    "gpt-6.2-sol": {"input": 2.00, "cached_input": 0.10, "output": 10.00, "batch": 0.5},
+    "gpt-6.1-terra": {"input": 1.00, "cached_input": 0.05, "output": 5.00, "batch": 0.5},
+    "gpt-6-luna": {"input": 0.10, "cached_input": 0.01, "output": 0.50, "batch": 0.5},
+    "gpt-6.2-astra": {"input": 8.00, "cached_input": 0.40, "output": 40.00, "batch": 0.5},
+    "gpt-6-astra": {"input": 10.00, "cached_input": 1.00, "output": 50.00, "batch": 0.5},
+    "gpt-6.1-sol": {"input": 2.00, "cached_input": 0.10, "output": 10.00, "batch": 0.5},
+    "gpt-6-sol": {"input": 2.00, "cached_input": 0.20, "output": 10.00, "batch": 0.5},
     # ``gpt-5.6`` is the documented alias for GPT-5.6 Sol.
     "gpt-5.6": {"input": 5.00, "cached_input": 0.50, "output": 30.00, "batch": 0.5},
     "gpt-5.6-sol": {"input": 5.00, "cached_input": 0.50, "output": 30.00, "batch": 0.5},
     "gpt-5.6-terra": {"input": 2.50, "cached_input": 0.25, "output": 15.00, "batch": 0.5},
-    "gpt-5.6-luna": {"input": 1.00, "cached_input": 0.10, "output": 6.00, "batch": 0.5},
+    "gpt-5.6-luna": {"input": 0.20, "cached_input": 0.02, "output": 1.20, "batch": 0.5},
     "gpt-5.5": {"input": 5.00, "cached_input": 0.50, "output": 30.00, "batch": 0.5},
     "gpt-5.1": {"input": 1.25, "cached_input": 0.125, "output": 10.00, "batch": 0.5},
     "gpt-5": {"input": 1.25, "cached_input": 0.125, "output": 10.00, "batch": 0.5},
@@ -512,10 +519,11 @@ MODEL_PRICING: Dict[str, Dict[str, float]] = {
     },
 }
 
-VALID_SERVICE_TIERS = {"auto", "default", "flex", "scale", "priority"}
+VALID_SERVICE_TIERS = {"auto", "default", "flex", "scale", "priority", "fast"}
 SERVICE_TIER_PRICE_MULTIPLIERS: Dict[str, float] = {
     "flex": 0.5,
     "priority": 2.0,
+    "fast": 2.0,
 }
 
 
@@ -551,9 +559,9 @@ def _service_tier_pricing_note(service_tier: Optional[str]) -> Optional[str]:
     normalised = _normalise_service_tier(service_tier)
     if normalised is None:
         return None
-    if normalised == "priority":
+    if normalised in {"priority", "fast"}:
         return (
-            "Service tier 'priority' requested: cost estimates are priced at 2x "
+            f"Service tier '{normalised}' requested: cost estimates are priced at 2x "
             "standard rates. The API response may report the actual tier used."
         )
     if normalised == "flex":
@@ -625,6 +633,47 @@ def _lookup_model_pricing(model: str) -> Optional[Dict[str, float]]:
             best_match = pricing
             best_len = len(prefix)
     return best_match
+
+
+def _usage_cost(usage: Any, model: str, multiplier: float = 1.0) -> Optional[float]:
+    """Estimate text cost per request. Output already includes reasoning."""
+    prices = _lookup_model_pricing(model)
+    if not prices or not usage:
+        return None
+    inp = _safe_get(usage, "input_tokens") or _safe_get(usage, "prompt_tokens") or 0
+    out = _safe_get(usage, "output_tokens") or _safe_get(usage, "completion_tokens") or 0
+    details = _safe_get(usage, "input_tokens_details") or _safe_get(usage, "prompt_tokens_details")
+    cached = _safe_get(details, "cached_tokens") or 0
+    writes = _safe_get(details, "cache_write_tokens") or 0
+    ttl = _safe_get(details, "cache_write_tokens_details")
+    extended = _safe_get(ttl, "ttl_12h_tokens") or 0
+    try:
+        inp, out, cached, writes, extended = map(int, (inp, out, cached, writes, extended))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if min(inp, out, cached, writes, extended) < 0 or cached + writes > inp or extended > writes:
+        return None
+    bill_in = (inp - cached) * prices["input"] + cached * prices.get("cached_input", prices["input"])
+    bill_out = out * prices["output"]
+    if model.lower().startswith("gpt-audio"):
+        output_details = _safe_get(usage, "completion_tokens_details")
+        try:
+            audio_in = int(_safe_get(details, "audio_tokens") or 0)
+            audio_out = int(_safe_get(output_details, "audio_tokens") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not (0 <= audio_in <= inp and 0 <= audio_out <= out):
+            return None
+        audio_rates = (10, 20) if model.lower().startswith("gpt-audio-mini") else (32, 64)
+        bill_in += audio_in * (audio_rates[0] - prices["input"])
+        bill_out += audio_out * (audio_rates[1] - prices["output"])
+    if model.lower().startswith(("gpt-6", "gpt-5.6")):
+        # Writes already count as input. Add just the premium.
+        bill_in += (0.25 * (writes - extended) + 1.5 * extended) * prices["input"]
+        if inp > 272_000:
+            bill_in *= 2
+            bill_out *= 1.5
+    return (bill_in + bill_out) * multiplier / 1_000_000
 
 
 def _estimate_cost(
@@ -888,39 +937,6 @@ def _estimate_dataset_stats(
     }
 
 
-def _ensure_runtime_dependencies(packages: Optional[List[str]] = None, *, verbose: bool = True) -> None:
-    """Install missing runtime dependencies in a best-effort manner.
-
-    The function is intentionally lightweight: it checks for a small set of
-    packages and silently returns when everything is already present.  When a
-    package is missing, ``pip`` is invoked to install only the missing items so
-    the helper works in local, Colab, Databricks, and CI environments without
-    user intervention.
-    """
-
-    global _DEPENDENCIES_VERIFIED
-    if _DEPENDENCIES_VERIFIED:
-        return
-    pkgs = packages or ["wheel", "tiktoken", "aiolimiter", "httpx", "requests"]
-    missing = [pkg for pkg in pkgs if importlib.util.find_spec(pkg) is None]
-    if not missing:
-        _DEPENDENCIES_VERIFIED = True
-        return
-    if verbose:
-        print(
-            "Installing missing dependencies for GABRIEL (once per session): "
-            + ", ".join(sorted(missing))
-        )
-    try:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", *missing],
-            check=True,
-        )
-        _DEPENDENCIES_VERIFIED = True
-    except Exception as exc:
-        logger.warning("Automatic dependency installation failed: %s", exc)
-
-
 def _print_run_banner(
     *,
     prompts: List[str],
@@ -1056,7 +1072,7 @@ def _require_api_key() -> str:
 
 
 def _get_rate_limit_headers(
-    model: str = "gpt-5.6-terra", base_url: Optional[str] = None
+    model: str = TERRA, base_url: Optional[str] = None
 ) -> Optional[Dict[str, str]]:
     """Retrieve rate‑limit headers via a cheap API request.
 
@@ -1737,7 +1753,7 @@ def _build_params(
     Parameters
     ----------
     model:
-        Identifier of the model to query (e.g. ``"gpt-5.6-terra"``).
+        Identifier of the model to query (e.g. ``"gpt-6.1-terra"``).
     input_data:
         A list representing the conversation so far.  Each element is a mapping
         with ``role`` and ``content`` keys in the format required by the API.
@@ -1775,7 +1791,7 @@ def _build_params(
     service_tier:
         Optional service-tier override forwarded to the API. Supported values
         are ``"auto"``, ``"default"``, ``"flex"``, ``"scale"``, and
-        ``"priority"``. ``None`` omits the parameter entirely.
+        ``"fast"`` or ``"priority"``. ``None`` omits the parameter entirely.
     include:
         Optional list (or comma-separated string) of ``include`` fields to
         request from the Responses API. When ``web_search`` is enabled, the
@@ -1863,7 +1879,7 @@ def _build_params(
 async def get_response(
     prompt: str,
     *,
-    model: str = "gpt-5.6-terra",
+    model: str = TERRA,
     n: int = 1,
     max_output_tokens: Optional[int] = None,
     timeout: Optional[float] = None,
@@ -1941,7 +1957,7 @@ async def get_response(
         ``web_search`` is enabled, ``web_search_call.action.sources`` is added
         automatically (without duplicating caller-provided values) so sources
         are available in the returned payloads. ``service_tier`` supports
-        ``"auto"``, ``"default"``, ``"flex"``, ``"scale"``, ``"priority"``,
+        ``"auto"``, ``"default"``, ``"flex"``, ``"scale"``, ``"fast"`` or ``"priority"``,
         or ``None`` to omit the parameter.
     reasoning_effort, reasoning_summary:
         Additional reasoning controls for modern models.
@@ -2414,11 +2430,8 @@ def _ser(x: Any) -> Optional[str]:
     """Serialize Python objects deterministically."""
     if x is None:
         return None
-    try:
-        if pd.isna(x):
-            return None
-    except Exception:
-        pass
+    if pd.api.types.is_scalar(x) and pd.isna(x):
+        return None
     return json.dumps(x, ensure_ascii=False)
 
 
@@ -3416,23 +3429,16 @@ def _collect_successful_output_token_stats(
         if "Output Tokens" in df.columns
         else pd.Series(0, index=df.index, dtype="float64")
     )
-    reasoning_series = (
-        df["Reasoning Tokens"]
-        if "Reasoning Tokens" in df.columns
-        else pd.Series(0, index=df.index, dtype="float64")
-    )
     output_tokens = pd.to_numeric(output_series, errors="coerce").fillna(0)
-    reasoning_tokens = pd.to_numeric(reasoning_series, errors="coerce").fillna(0)
     if success_mask is not None:
         with contextlib.suppress(Exception):
             times = times[success_mask]
             output_tokens = output_tokens[success_mask]
-            reasoning_tokens = reasoning_tokens[success_mask]
     valid = np.isfinite(times) & (times > 0)
     if not np.any(valid):
         return 0.0, 0.0
     total_duration = float(times[valid].sum())
-    total_output = float((output_tokens[valid] + reasoning_tokens[valid]).sum())
+    total_output = float(output_tokens[valid].sum())
     return total_output, total_duration
 
 
@@ -3643,7 +3649,7 @@ async def get_all_responses(
     prompt_pdfs: Optional[Dict[str, List[Dict[str, str]]]] = None,
     prompt_web_search_filters: Optional[Dict[str, Dict[str, Any]]] = None,
     *,
-    model: str = "gpt-5.6-terra",
+    model: str = TERRA,
     modality: Optional[str] = None,
     image_detail: Optional[str] = None,
     n: int = 1,
@@ -3823,9 +3829,9 @@ async def get_all_responses(
 
     ``service_tier`` can be used to forward an explicit processing tier to the
     OpenAI API. Supported values are ``"auto"``, ``"default"``, ``"flex"``,
-    ``"scale"``, ``"priority"``, or ``None`` to omit the parameter entirely.
+    ``"scale"``, ``"fast"`` or ``"priority"``, or ``None`` to omit the parameter entirely.
     Cost estimates use 0.5x pricing for ``"flex"`` and 2x pricing for
-    ``"priority"``.
+    ``"fast"`` or ``"priority"``.
 
     Image inputs can also include an optional ``image_detail`` override. Leave
     this as ``None`` (or pass ``"none"``) to keep current behaviour and let the
@@ -3933,7 +3939,6 @@ async def get_all_responses(
     planning_buffer = float(min(max(planning_rate_limit_buffer, 0.1), 1.0))
     if not use_dummy and not using_custom_response_fn:
         _require_api_key()
-    _ensure_runtime_dependencies(verbose=message_verbose)
     try:
         estimated_output_tokens_per_prompt = int(
             ESTIMATED_OUTPUT_TOKENS_PER_PROMPT
@@ -4216,7 +4221,7 @@ async def get_all_responses(
     if loaded_from_checkpoint:
         if message_verbose:
             print(f"Reading from existing files at {save_path}...")
-        df = pd.read_csv(save_path)
+        df = pd.read_csv(save_path, converters={"Identifier": str})
         df = df.drop_duplicates(subset=["Identifier"], keep="last")
         checkpoint_identifiers = set(df["Identifier"].astype(str))
         df["Response"] = df["Response"].apply(_de)
@@ -4295,25 +4300,38 @@ async def get_all_responses(
             cols.insert(7, "Reasoning Summary")
         df = pd.DataFrame(columns=cols)
         done = set()
-    written_identifiers: Set[str] = set(df["Identifier"].astype(str)) if not df.empty else set()
+    written_identifiers: Set[str] = set(done)
+    failed_identifiers = checkpoint_identifiers - done
     requested_identifiers = [str(i) for i in identifiers]
-    # Helper to calculate and report final run cost
+    pricing = _lookup_model_pricing(model)
+    cost_multiplier = pricing["batch"] if use_batch and pricing else service_tier_multiplier
+    # Preserve the on-disk column order when resuming older checkpoints.
+    csv_columns = list(pd.read_csv(save_path, nrows=0).columns) if csv_header_written else None
+
+    def _checkpoint_frame(frame: pd.DataFrame) -> pd.DataFrame:
+        nonlocal csv_columns
+        if csv_columns is None:
+            csv_columns = list(frame.columns)
+            if not use_batch and "Response IDs" not in csv_columns:
+                csv_columns.append("Response IDs")
+            if reasoning_summary is not None and "Reasoning Summary" not in csv_columns:
+                csv_columns.append("Reasoning Summary")
+            if pricing and "Cost" not in csv_columns:
+                csv_columns.append("Cost")
+        return frame.reindex(columns=csv_columns)
+
+    def _row_costs(frame: pd.DataFrame) -> pd.Series:
+        inp = pd.to_numeric(frame["Input Tokens"], errors="coerce").fillna(0)
+        out = pd.to_numeric(frame["Output Tokens"], errors="coerce").fillna(0)
+        fallback = (inp * pricing["input"] + out * pricing["output"]) * cost_multiplier / 1_000_000
+        if "Cost" in frame:
+            return pd.to_numeric(frame["Cost"], errors="coerce").fillna(fallback)
+        return fallback
+
     def _report_cost() -> None:
-        nonlocal df
-        pricing = _lookup_model_pricing(model)
-        required_cols = {"Input Tokens", "Output Tokens"}
-        if not pricing or not required_cols.issubset(df.columns):
+        if not pricing or not {"Input Tokens", "Output Tokens"}.issubset(df.columns):
             return
-        inp = pd.to_numeric(df["Input Tokens"], errors="coerce").fillna(0)
-        out = pd.to_numeric(df["Output Tokens"], errors="coerce").fillna(0)
-        if "Reasoning Tokens" in df:
-            reason = pd.to_numeric(df["Reasoning Tokens"], errors="coerce").fillna(0)
-        else:
-            reason = pd.Series([0] * len(df))
-        df["Cost"] = (
-            (inp / 1_000_000) * pricing["input"]
-            + ((out + reason) / 1_000_000) * pricing["output"]
-        ) * service_tier_multiplier
+        df["Cost"] = _row_costs(df)
         total_cost = df["Cost"].sum()
         if len(df) > 0:
             avg_row = total_cost / len(df)
@@ -4322,7 +4340,7 @@ async def get_all_responses(
             avg_row = 0.0
             avg_1000 = 0.0
         msg = (
-            f"Actual total cost: ${total_cost:.2f}; average per row: ${avg_row:.2f}; average per 1000 rows: ${avg_1000:.2f}"
+            f"Estimated token cost from usage: ${total_cost:.2f}; average per row: ${avg_row:.2f}; average per 1000 rows: ${avg_1000:.2f}"
         )
         if message_verbose:
             print(msg)
@@ -4618,7 +4636,7 @@ async def get_all_responses(
             batch_df = batch_df[~batch_df["Identifier"].astype(str).isin(written_identifiers)]
             if batch_df.empty:
                 return
-            to_save = batch_df.copy()
+            to_save = _checkpoint_frame(batch_df)
             for col in ("Response", "Error Log", "Web Search Sources"):
                 if col in to_save:
                     to_save[col] = to_save[col].apply(_ser)
@@ -4633,6 +4651,8 @@ async def get_all_responses(
             if df.empty:
                 df = batch_df.reset_index(drop=True)
             else:
+                if failed_identifiers:
+                    df = df[~df["Identifier"].astype(str).isin(batch_df["Identifier"].astype(str))]
                 df = pd.concat([df, batch_df], ignore_index=True)
             written_identifiers.update(batch_df["Identifier"].astype(str))
 
@@ -4676,7 +4696,7 @@ async def get_all_responses(
             for prompt, ident in todo_pairs:
                 imgs = prompt_images.get(str(ident)) if prompt_images else None
                 pdfs = prompt_pdfs.get(str(ident)) if prompt_pdfs else None
-                model_name = get_response_kwargs.get("model", "gpt-5.6-terra")
+                model_name = get_response_kwargs.get("model", model)
                 legacy_system_instruction = _uses_legacy_system_instruction(model_name)
                 if imgs or pdfs:
                     contents: List[Dict[str, Any]] = [{"type": "input_text", "text": prompt}]
@@ -4789,15 +4809,13 @@ async def get_all_responses(
                     batches.append(current_batch)
                 state["batches"] = []
                 for batch_tasks in batches:
-                    with tempfile.NamedTemporaryFile(
-                        delete=False, suffix=".jsonl"
-                    ) as tmp:
+                    with tempfile.NamedTemporaryFile(suffix=".jsonl") as tmp:
                         for obj in batch_tasks:
-                            tmp.write(json.dumps(obj).encode("utf-8") + b"\n")
-                        input_filename = tmp.name
-                    uploaded = await client.files.create(
-                        file=open(input_filename, "rb"), purpose="batch"
-                    )
+                            tmp.write(json.dumps(obj, ensure_ascii=False).encode("utf-8") + b"\n")
+                        tmp.seek(0)
+                        uploaded = await client.files.create(
+                            file=("batch.jsonl", tmp.file, "application/jsonl"), purpose="batch"
+                        )
                     batch = await client.batches.create(
                         input_file_id=uploaded.id,
                         endpoint="/v1/responses",
@@ -4835,7 +4853,7 @@ async def get_all_responses(
                     error_file_id = job.error_file_id
                     logger.info(f"Batch {bid} completed. Downloading results...")
                     try:
-                        file_response = await client.files.content(output_file_id)
+                        file_response = await client.files.content(output_file_id) if output_file_id else ""
                     except Exception as exc:
                         logger.warning(
                             f"Failed to download output file for batch {bid}: {exc}"
@@ -4865,7 +4883,7 @@ async def get_all_responses(
                         logger.warning(f"No data found in output file for batch {bid}.")
                         unfinished_batches.remove(b)
                         continue
-                    errors: Dict[str, Any] = {}
+                    err_text = None
                     if error_file_id:
                         try:
                             err_response = await client.files.content(error_file_id)
@@ -4895,14 +4913,7 @@ async def get_all_responses(
                                     )
                             except Exception:
                                 err_text = None
-                            if err_text:
-                                for line in err_text.splitlines():
-                                    try:
-                                        rec = json.loads(line)
-                                        errors[rec.get("custom_id")] = rec.get("error")
-                                    except Exception:
-                                        pass
-                    for line in text_data.splitlines():
+                    for line in itertools.chain(text_data.splitlines(), (err_text or "").splitlines()):
                         try:
                             rec = json.loads(line)
                         except Exception:
@@ -4911,7 +4922,7 @@ async def get_all_responses(
                         if not ident:
                             continue
                         if rec.get("response") is None:
-                            err = rec.get("error") or errors.get(ident)
+                            err = rec.get("error")
                             row = {
                                 "Identifier": ident,
                                 "Response": None,
@@ -4935,7 +4946,7 @@ async def get_all_responses(
                         summary_text: Optional[str] = None
                         usage = {}
                         if isinstance(resp_obj, dict):
-                            usage = resp_obj.get("usage", {}) or {}
+                            usage = _safe_get(resp_obj.get("body", resp_obj), "usage") or {}
                         input_tok = usage.get("input_tokens") if isinstance(usage, dict) else None
                         output_tok = usage.get("output_tokens") if isinstance(usage, dict) else None
                         reason_tok = None
@@ -4978,35 +4989,19 @@ async def get_all_responses(
                                             if isinstance(content, str):
                                                 resp_text = content
                                                 break
-                                    if resp_text is None and isinstance(
-                                        obj.get("output"), list
-                                    ):
-                                        out_list = obj.get("output")
-                                        for item in out_list:
-                                            if not isinstance(item, dict):
-                                                continue
-                                            content_list = item.get("content")
-                                            if isinstance(content_list, list):
-                                                for piece in content_list:
-                                                    if (
-                                                        isinstance(piece, dict)
-                                                        and "text" in piece
-                                                    ):
-                                                        txt = piece.get("text")
-                                                        if isinstance(txt, str):
-                                                            resp_text = txt
-                                                            break
-                                                if resp_text is not None:
-                                                    break
-                                            if resp_text is None and isinstance(
-                                                item.get("text"), str
-                                            ):
-                                                resp_text = item["text"]
-                                                break
-                                            if resp_text is not None:
-                                                break
-                                        if resp_text is not None:
-                                            break
+                            # Raw Responses JSON has output messages and no choices.
+                            pieces = []
+                            for item in obj.get("output") or []:
+                                if not isinstance(item, dict) or item.get("type") == "reasoning":
+                                    continue
+                                for part in item.get("content") or []:
+                                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+                                        pieces.append(part["text"])
+                                if isinstance(item.get("text"), str):
+                                    pieces.append(item["text"])
+                            if pieces:
+                                resp_text = "".join(pieces)
+                                break
                         for obj in search_objs:
                             out_list = obj.get("output")
                             if isinstance(out_list, list):
@@ -5025,6 +5020,12 @@ async def get_all_responses(
                                                     break
                                 if summary_text is not None:
                                     break
+                        error = rec.get("error") or _safe_get(candidate, "error")
+                        if not error and (
+                            not resp_text or _safe_get(candidate, "status") in {"failed", "incomplete", "cancelled"}
+                            or (_safe_get(resp_obj, "status_code") or 200) >= 400
+                        ):
+                            error = "Batch response did not contain a completed text answer."
                         row = {
                             "Identifier": ident,
                             "Response": [resp_text],
@@ -5033,15 +5034,18 @@ async def get_all_responses(
                             "Input Tokens": input_tok,
                             "Reasoning Tokens": reason_tok,
                             "Output Tokens": output_tok,
+                            "Cost": _usage_cost(usage, model, cost_multiplier),
                             "Reasoning Effort": get_response_kwargs.get(
                                 "reasoning_effort", reasoning_effort
                             ),
-                            "Successful": True,
-                            "Error Log": [],
+                            "Successful": not bool(error),
+                            "Error Log": [error] if error else [],
                         }
                         if reasoning_summary is not None:
                             row["Reasoning Summary"] = summary_text
                         completed_rows.append(row)
+                    _append_results(completed_rows)
+                    completed_rows.clear()
                     unfinished_batches.remove(b)
                     state["batches"] = [
                         bb
@@ -5172,7 +5176,6 @@ async def get_all_responses(
 
     observed_input_tokens_total = 0.0
     observed_output_tokens_total = 0.0
-    observed_reasoning_tokens_total = 0.0
     observed_usage_count = 0
     observed_completed_output_tokens_total = checkpoint_output_tokens_total
     observed_completed_duration_total = checkpoint_success_duration_total
@@ -5240,9 +5243,7 @@ async def get_all_responses(
         previous_headroom = output_headroom_live
         output_headroom_live = OUTPUT_TOKEN_HEADROOM_STEADY
         output_headroom_reduced = True
-        avg_output_observed = (
-            observed_output_tokens_total + observed_reasoning_tokens_total
-        ) / max(1, observed_usage_count)
+        avg_output_observed = observed_output_tokens_total / max(1, observed_usage_count)
         base_output_estimate = (
             avg_output_observed
             if avg_output_observed > 0
@@ -5456,14 +5457,11 @@ async def get_all_responses(
         if not pricing:
             return None
         frames: List[pd.DataFrame] = []
+        columns = ["Input Tokens", "Output Tokens", "Cost"]
         if not df.empty:
-            frames.append(df[["Input Tokens", "Output Tokens", "Reasoning Tokens"]].copy())
+            frames.append(df.reindex(columns=columns))
         if results:
-            temp = pd.DataFrame(results)
-            for col in ("Input Tokens", "Output Tokens", "Reasoning Tokens"):
-                if col not in temp.columns:
-                    temp[col] = 0
-            frames.append(temp[["Input Tokens", "Output Tokens", "Reasoning Tokens"]])
+            frames.append(pd.DataFrame(results).reindex(columns=columns))
         if not frames:
             return (0.0, False)
         combined = pd.concat(frames, ignore_index=True)
@@ -5477,13 +5475,7 @@ async def get_all_responses(
             sampled = combined.sample(n=min(5000, total_rows), random_state=42)
             scale = total_rows / max(1, len(sampled))
             combined = sampled
-        inp = pd.to_numeric(combined["Input Tokens"], errors="coerce").fillna(0)
-        out = pd.to_numeric(combined["Output Tokens"], errors="coerce").fillna(0)
-        reason = pd.to_numeric(combined["Reasoning Tokens"], errors="coerce").fillna(0)
-        total_cost = (
-            (inp / 1_000_000) * pricing["input"]
-            + ((out + reason) / 1_000_000) * pricing["output"]
-        ).sum() * service_tier_multiplier
+        total_cost = _row_costs(combined).sum()
         return (float(total_cost) * scale, sample)
 
     def _aggregate_usage(raw_items: List[Any]) -> Tuple[int, int, int]:
@@ -5628,10 +5620,7 @@ async def get_all_responses(
             return False
         _maybe_reduce_output_headroom(allow_reduce=force)
         avg_input = observed_input_tokens_total / max(1, observed_usage_count)
-        avg_output = (
-            (observed_output_tokens_total + observed_reasoning_tokens_total)
-            / max(1, observed_usage_count)
-        )
+        avg_output = observed_output_tokens_total / max(1, observed_usage_count)
         if avg_input <= 0 and avg_output <= 0:
             return False
         estimated_input_tokens_per_prompt = max(1.0, avg_input)
@@ -5723,7 +5712,7 @@ async def get_all_responses(
                 batch_df["Web Search Sources"] = pd.NA
             batch_df = batch_df[~batch_df["Identifier"].astype(str).isin(written_identifiers)]
             if not batch_df.empty:
-                to_save = batch_df.copy()
+                to_save = _checkpoint_frame(batch_df)
                 for col in ("Response", "Error Log", "Web Search Sources"):
                     if col in to_save:
                         to_save[col] = to_save[col].apply(_ser)
@@ -5738,6 +5727,8 @@ async def get_all_responses(
                 if df.empty:
                     df = batch_df.reset_index(drop=True)
                 else:
+                    if failed_identifiers:
+                        df = df[~df["Identifier"].astype(str).isin(batch_df["Identifier"].astype(str))]
                     df = pd.concat([df, batch_df], ignore_index=True)
                 written_identifiers.update(batch_df["Identifier"].astype(str))
             results = []
@@ -5899,7 +5890,7 @@ async def get_all_responses(
         nonlocal estimated_output_tokens, rate_limit_errors_since_adjust, successes_since_adjust, stop_event
         nonlocal max_parallel_ceiling, last_wait_adjust, current_tokens_per_call, timeout_errors_since_last_status
         nonlocal throughput_ceiling_ppm, observed_input_tokens_total, observed_output_tokens_total
-        nonlocal observed_reasoning_tokens_total, observed_usage_count, connection_errors_since_adjust
+        nonlocal observed_usage_count, connection_errors_since_adjust
         nonlocal connection_errors_since_last_status, json_parse_errors_since_last_status
         nonlocal observed_completed_output_tokens_total, observed_completed_duration_total
         nonlocal awaiting_response_count
@@ -6209,14 +6200,11 @@ async def get_all_responses(
                 if any(val > 0 for val in (total_input, total_output, total_reasoning)):
                     observed_input_tokens_total += float(total_input)
                     observed_output_tokens_total += float(total_output)
-                    observed_reasoning_tokens_total += float(total_reasoning)
                     observed_usage_count += 1
                 try:
                     if manage_rate_limits and len(usage_samples) >= token_sample_size:
                         avg_in = statistics.mean(u[0] for u in usage_samples)
-                        avg_out = statistics.mean(u[1] for u in usage_samples)
-                        avg_reason = statistics.mean(u[2] for u in usage_samples)
-                        observed_output = avg_out + avg_reason
+                        observed_output = statistics.mean(u[1] for u in usage_samples)
                         if observed_output > 0:
                             estimated_output_tokens = max(
                                 1.0, observed_output * output_headroom_live
@@ -6414,10 +6402,19 @@ async def get_all_responses(
                 if is_success and duration is not None:
                     success_times.append(duration)
                     observed_completed_duration_total += float(duration)
-                    observed_completed_output_tokens_total += float(
-                        total_output + total_reasoning
-                    )
+                    observed_completed_output_tokens_total += float(total_output)
                     await adjust_timeout()
+                if pricing:
+                    costs = []
+                    for item in raw:
+                        tier = _safe_get(item, "service_tier")
+                        multiplier = (
+                            _service_tier_price_multiplier(tier)
+                            if isinstance(tier, str) and tier in VALID_SERVICE_TIERS else cost_multiplier
+                        )
+                        costs.append(_usage_cost(_safe_get(item, "usage"), model, multiplier))
+                    if costs and all(cost is not None for cost in costs):
+                        row["Cost"] = sum(costs)
                 row["Successful"] = is_success
                 results.append(row)
                 processed += 1

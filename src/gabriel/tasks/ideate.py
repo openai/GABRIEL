@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from .._models import TERRA
 from gabriel.core.prompt_template import PromptTemplate, resolve_template
 from gabriel.utils.openai_utils import (
     _discard_deprecated_max_output_tokens,
@@ -67,7 +68,7 @@ class IdeateConfig:
 
     save_dir: str = os.path.expanduser("~/Documents/runs")
     file_name: str = "ideation.csv"
-    model: str = "gpt-5.6-terra"
+    model: str = TERRA
     ranking_model: Optional[str] = None
     n_parallels: int = 650
     n_ideas: int = 1000
@@ -723,7 +724,7 @@ class Ideate:
         if not pd.api.types.is_numeric_dtype(df_sorted[resolved]):
             df_sorted[resolved] = pd.to_numeric(df_sorted[resolved], errors="coerce")
         df_sorted = df_sorted.sort_values(by=resolved, ascending=False, na_position="last").copy()
-        df_sorted.reset_index(drop=True, inplace=True)
+        df_sorted = df_sorted.reset_index(drop=True)
         rank_col = f"{attr_key}_rank"
         positions: List[Optional[int]] = []
         counter = 1

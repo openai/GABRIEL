@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 import pandas as pd
 
+from .._models import TERRA
 from ..core.prompt_template import PromptTemplate, resolve_template
 from ..tasks.classify import Classify, ClassifyConfig
 from ..utils import (
@@ -36,7 +37,7 @@ class CodifyConfig:
 
     save_dir: str
     file_name: str = "coding_results.csv"
-    model: str = "gpt-5.6-terra"
+    model: str = TERRA
     n_parallels: int = 650
     max_words_per_call: int = 1000
     max_categories_per_call: int = 8

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import warnings
 from typing import Any, Dict, List, Optional, Sequence, Tuple, TypeVar
 
 import pandas as pd
@@ -56,6 +57,24 @@ def update_run_metadata(save_dir: str, base_name: str, **updates: Any) -> None:
     except Exception:
         payload = {}
     payload.setdefault("metadata_version", 1)
+    model = updates.get("model")
+    if isinstance(model, str) and model:
+        history = payload.get("requested_models")
+        previous = history if isinstance(history, list) else []
+        models = list(dict.fromkeys(
+            name for name in [*previous, payload.get("model"), model]
+            if isinstance(name, str) and name
+        ))
+        if len(models) > 1:
+            warnings.warn(
+                f"Model mismatch in {path}: requested models {', '.join(models)}. "
+                f"Continuing with {model} for new calls. Cached results may come "
+                "from another model. Use a new save_dir for a clean comparison.",
+                UserWarning,
+                stacklevel=3,
+            )
+            # These are requested IDs, not proof any particular row was billed.
+            payload["requested_models"] = models
     payload.update(updates)
     try:
         os.makedirs(save_dir, exist_ok=True)

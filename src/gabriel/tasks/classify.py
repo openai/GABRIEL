@@ -10,6 +10,7 @@ import json
 
 import pandas as pd
 
+from .._models import LUNA
 from ..core.prompt_template import PromptTemplate, resolve_template
 from ..utils.openai_utils import get_all_responses
 from ..utils import (
@@ -58,7 +59,7 @@ class ClassifyConfig:
     labels: Dict[str, str]  # {"label_name": "description", ...}
     save_dir: str = "classifier"
     file_name: str = "classify_responses.csv"
-    model: str = "gpt-5.6-luna"
+    model: str = LUNA
     n_parallels: int = 650
     n_runs: int = 1
     min_frequency: float = 0.6

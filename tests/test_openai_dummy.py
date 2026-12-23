@@ -56,12 +56,13 @@ def test_dummy_responses_override_usage_and_cost(tmp_path, capsys, caplog):
             )
         )
     output = capsys.readouterr().out
-    assert "Actual total cost" in output
+    assert "Estimated token cost from usage" in output
     assert any("dummy warning triggered" in rec.message for rec in caplog.records)
     row1 = df.loc[df["Identifier"] == "1"].iloc[0]
     assert row1["Input Tokens"] == 11
     assert row1["Output Tokens"] == 7
     assert row1["Reasoning Tokens"] == 3
+    assert row1["Cost"] == pytest.approx((11 * 0.15 + 7 * 0.60) / 1e6)
     assert row1["Reasoning Summary"] == "chain"
     assert row1["Time Taken"] == pytest.approx(0.42)
     assert row1["Response IDs"][0] == "resp-1"

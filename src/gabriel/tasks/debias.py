@@ -20,6 +20,7 @@ except Exception:  # pragma: no cover
     def tqdm(iterable: Iterable, **_: Any) -> Iterable:
         return iterable
 
+from .._models import TERRA
 from .classify import Classify, ClassifyConfig
 from .codify import Codify, CodifyConfig
 from .extract import Extract, ExtractConfig
@@ -261,7 +262,7 @@ class DebiasConfig:
     strip_percentages: Optional[List[int]] = None
     categories_to_strip: Optional[List[str]] = None
     template_path: Optional[str] = None
-    model: str = "gpt-5.6-terra"
+    model: str = TERRA
     n_parallels: int = 650
     measurement_kwargs: Dict[str, Any] = field(default_factory=dict)
     removal_kwargs: Dict[str, Any] = field(default_factory=dict)

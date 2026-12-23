@@ -9,6 +9,7 @@ from typing import Optional, Dict, Any, List, Tuple
 import pandas as pd
 from pathlib import Path
 
+from .._models import TERRA
 from ..core.prompt_template import PromptTemplate, resolve_template
 from ..utils.openai_utils import get_all_responses
 from ..utils import (
@@ -72,7 +73,7 @@ class ParaphraseConfig:
     file_name: str = "paraphrase_responses.csv"
     # OpenAI model used for both paraphrasing and classification.  The
     # default matches the existing behaviour of GABRIEL.
-    model: str = "gpt-5.6-terra"
+    model: str = TERRA
     # When true, the model will be asked to output JSON only.
     json_mode: bool = False
     # When set, controls whether the underlying helper should use web search

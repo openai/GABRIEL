@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Set
 
 import pandas as pd
 
+from .._models import LUNA
 from ..core.prompt_template import PromptTemplate, resolve_template
 from ..utils.openai_utils import get_all_responses
 from ..utils.logging import announce_prompt_rendering
@@ -21,7 +22,7 @@ class FilterConfig:
     condition: str
     save_dir: str
     file_name: str = "filter_responses.csv"
-    model: str = "gpt-5.6-luna"
+    model: str = LUNA
     n_parallels: int = 650
     entities_per_call: int = 150
     shuffle: bool = True

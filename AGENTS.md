@@ -38,13 +38,14 @@ actually provisioned for the user's organization or gateway before overriding a
 default or publishing a release. Availability, aliases, rate limits, and feature
 support can vary by organization.
 
-At this guide's last review (2026-07-13), GABRIEL used this snapshot:
+At this guide's last review (2026-12-21), GABRIEL used this snapshot:
 
 | Workload | Exact model slug | Typical use |
 | --- | --- | --- |
-| Fast and inexpensive | `gpt-5.6-luna` | Often a sensible starting point, especially for large-scale runs; default for rate, classify, rank, extract, filter, and merge |
-| Balanced | `gpt-5.6-terra` | Consider when a representative pilot materially improves over Luna and does not require Sol |
-| Full capability | `gpt-5.6-sol` | Very complex or subtle work with many moving parts, niche knowledge, difficult synthesis, or important writing quality |
+| Fast and inexpensive | `gpt-6-luna` | Often a sensible starting point, especially for large-scale runs; default for rate, classify, rank, extract, filter, and merge |
+| Balanced | `gpt-6.1-terra` | Consider when a representative pilot materially improves over Luna and does not require Sol |
+| Complex research (opt-in) | `gpt-6.3-astra` | Evaluate when Sol falls short |
+| Advanced | `gpt-6.2-sol` | Very complex or subtle work with many moving parts, niche knowledge, difficult synthesis, or important writing quality |
 | Audio understanding | `gpt-audio-1.5` | Audio input through Chat Completions |
 
 These are dated facts, not permanent aliases. Verify that a prospective model

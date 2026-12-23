@@ -113,7 +113,7 @@ a workflow; it is the broadest guide to what the library can do.
 Three rules are especially important:
 
 - **Verify model slugs live.** At this documentation's last review, the exact general
-  models were `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`, and audio used
+  models were `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, and `gpt-6-luna`, and audio used
   `gpt-audio-1.5`. Model IDs change; check the
   [official model catalog](https://developers.openai.com/api/docs/models) and
   [pricing](https://developers.openai.com/api/docs/pricing), plus the models
@@ -166,7 +166,7 @@ rate_results = await gabriel.rate(
     column_name="entity",
     attributes=attributes,
     save_dir=os.path.join(PATH, "toy_rate"),
-    model="gpt-5.6-luna",
+    model="gpt-6-luna",
     n_parallels=650,  # normally leave this default unchanged
     n_runs=1,
     modality="entity",
@@ -210,11 +210,29 @@ Set `modality` to `text`, `entity`, `pdf`, `image`, `audio`, or `web` on any mea
 For image understanding, pass `image_detail="low"`, `"high"`, `"original"`,
 or `"auto"`; this is distinct from image-generation `quality`. Audio inputs need
 an audio-capable model and are routed through Chat Completions rather than the
-Responses API. At this documentation's 2026-07-13 review, use
+Responses API. At this documentation's 2026-12-21 review, use
 `gpt-audio-1.5`; `gpt-audio-mini` is deprecated. Verify the current audio slug
 before running an old example. Treat GABRIEL's pre-run cost estimate as rough
 for audio, tool calls, and very long contexts; consult live API pricing for the
 applicable modality and processing tier.
+
+### Interpreting costs and reproducing a run
+
+Pre-run estimates assume short, uncached prompts. For GPT-6, the usage-based
+text estimate counts reasoning once, applies reported cache reads and writes,
+and switches to long-context rates above 272,000 input tokens per request.
+It includes Batch discounts and Fast (`priority`) or Flex rates where supported.
+Legacy checkpoints without request details use aggregate counts at short-context
+rates. Tool fees, audio rates, missing usage, retries and negotiated discounts
+can make the invoice differ. Check the [pricing page](https://developers.openai.com/api/docs/pricing).
+
+Pin the model and package version for longitudinal studies. Use separate save
+directories for different models or rubrics so old checkpoints do not substitute
+for fresh responses after upgrading. Tasks using run metadata warn and continue
+when recorded model IDs differ. They preserve the requested IDs in metadata,
+reuse completed rows, and use the new model for pending calls. Older runs
+without model metadata cannot be checked. Loading a saved table with `df=None`
+does not initiate a new run.
 
 ## Custom prompts and model routing
 

@@ -211,3 +211,11 @@ def test_top_level_view_colab_runs():
         attributes=["cat"],
         header_columns=["speaker"],
     )
+
+
+def test_viewer_font_scale_uses_base_css():
+    from gabriel.utils.passage_viewer import _build_viewer_style, _COLAB_STYLE
+
+    assert _build_viewer_style() == _COLAB_STYLE
+    assert "font-size: 21.00px" in _build_viewer_style(font_scale=1.5)
+    assert "font-size: 8.00px" in _build_viewer_style(font_scale=0.1)

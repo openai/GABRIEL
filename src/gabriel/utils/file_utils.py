@@ -402,11 +402,11 @@ def load(
     if tag_dict:
         cols.append("tag")
     else:
-        df.drop(columns=["tag"], inplace=True, errors="ignore")
+        df = df.drop(columns=["tag"], errors="ignore")
     if is_textual:
         cols.append("text")
     else:
-        df.drop(columns=["text"], inplace=True, errors="ignore")
+        df = df.drop(columns=["text"], errors="ignore")
     if df.empty:
         df = pd.DataFrame(columns=cols)
     else:

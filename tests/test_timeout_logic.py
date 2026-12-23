@@ -100,7 +100,7 @@ def test_estimate_output_tps_requires_positive_tokens_and_duration() -> None:
     assert _estimate_output_tps(120.0, 0.0) is None
 
 
-def test_collect_successful_output_token_stats_sums_reasoning_tokens() -> None:
+def test_collect_successful_output_token_stats_counts_reasoning_once() -> None:
     df = pd.DataFrame(
         {
             "Time Taken": [0.5, 1.5, None, 0.0],
@@ -115,7 +115,7 @@ def test_collect_successful_output_token_stats_sums_reasoning_tokens() -> None:
         df, success_mask=success_mask
     )
 
-    assert total_output == pytest.approx(33.0)
+    assert total_output == pytest.approx(30.0)
     assert total_duration == pytest.approx(2.0)
 
 

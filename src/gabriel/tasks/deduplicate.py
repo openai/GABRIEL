@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.cluster.vq import kmeans2
 
+from .._models import TERRA
 from ..core.prompt_template import PromptTemplate, resolve_template
 from ..utils.openai_utils import get_all_responses
 from ..utils import (
@@ -36,7 +37,7 @@ class DeduplicateConfig:
 
     save_dir: str = "deduplicate"
     file_name: str = "deduplicate_responses.csv"
-    model: str = "gpt-5.6-terra"
+    model: str = TERRA
     n_parallels: int = 650
     n_runs: int = 3
     use_dummy: bool = False

@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
+from .._models import TERRA
 from ..core.prompt_template import PromptTemplate, resolve_template
 from ..utils.openai_utils import get_all_responses
 from ..utils import (
@@ -31,7 +32,7 @@ from ._run_utils import (
 class CompareConfig:
     save_dir: str = "comparison"
     file_name: str = "comparison_responses.csv"
-    model: str = "gpt-5.6-terra"
+    model: str = TERRA
     n_parallels: int = 650
     n_runs: int = 1
     use_dummy: bool = False
@@ -250,5 +251,5 @@ class Compare:
 
         out_df = pd.DataFrame(records)
         if not out_df.empty:
-            out_df.set_index([circle_column_name, square_column_name], inplace=True)
+            out_df = out_df.set_index([circle_column_name, square_column_name])
         return out_df

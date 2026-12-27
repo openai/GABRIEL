@@ -993,20 +993,20 @@ def fit_ols(
     n, k_plus1 = X.shape
     k = k_plus1 - 1
     model = sm.OLS(y, exog)
-    res = model.fit()
-    # Apply robust covariance if requested
     if robust:
+        # Fit once so the summary and F test use the same covariance as the
+        # coefficient table. Preserve its Student's t inference.
         try:
-            use = res.get_robustcov_results(cov_type="HC3")
+            res = model.fit(cov_type="HC3", use_t=True)
         except Exception:
-            use = res.get_robustcov_results(cov_type="HC1")
+            res = model.fit(cov_type="HC1", use_t=True)
     else:
-        use = res
+        res = model.fit()
     # Ensure statsmodels returns Series even when given raw ndarrays
-    params = use.params
-    bse = use.bse
-    tvalues = use.tvalues
-    pvalues = use.pvalues
+    params = res.params
+    bse = res.bse
+    tvalues = res.tvalues
+    pvalues = res.pvalues
     if isinstance(params, np.ndarray):
         if varnames is None:
             try:
@@ -1022,6 +1022,16 @@ def fit_ols(
     resid = res.resid
     df_resid = n - k_plus1
     rse = np.sqrt((resid @ resid) / df_resid) if df_resid > 0 else np.nan
+    # The robust Wald test needs identifiable slopes and distinct parameter
+    # names, and cannot use an all-zero covariance. Keep the same missing
+    # result for the printed summary.
+    if robust and (
+        res.model.rank < k_plus1
+        or res.df_resid <= 0
+        or np.all(np.asarray(bse) == 0)
+        or len(set(res.model.exog_names)) != k_plus1
+    ):
+        _cache_f_stat_failure(res)
     F_stat = _safe_fvalue(res) if k > 0 else np.nan
     display_names = varnames or list(params.index)
     return {
@@ -1054,6 +1064,8 @@ def _print_table(res: Dict[str, Any], *, tablefmt: str = "github") -> None:
     sm_results = res.get("sm_results")
     if sm_results is not None and hasattr(sm_results, "summary"):
         print(sm_results.summary())
+    cov_type = getattr(sm_results, "cov_type", None)
+    se_label = f"se({cov_type})" if cov_type else "se"
     display_names = res.get("display_varnames") or list(res["coef"].index)
     lookup = res.get("param_lookup", {name: name for name in display_names})
     rows = []
@@ -1064,7 +1076,7 @@ def _print_table(res: Dict[str, Any], *, tablefmt: str = "github") -> None:
         rows.append({
             "variable": name,
             "coef": res["coef"][param_name],
-            "se(HC3)": res["se"][param_name],
+            se_label: res["se"][param_name],
             "t": res["t"][param_name],
             "p": res["p"][param_name],
         })

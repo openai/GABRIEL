@@ -206,7 +206,8 @@ documents and media. These are common patterns, not restrictions:
   `gabriel.load(...)` can also construct a DataFrame from folders of text,
   images, audio, or PDFs while retaining filenames and directory layers.
   For a table file with no modality or a text, entity, or web modality,
-  `gabriel.load(...)` reads that file rather than an aggregate cache.
+  `gabriel.load(...)` reads that file directly. If the table is missing, it
+  raises `FileNotFoundError` without reading or writing the aggregate cache.
 - Direct PDF modality preserves layout, figures, and images. Text extraction
   may be preferable when only words matter or when text from several file types
   should share one run. Images and audio can be analyzed directly rather than

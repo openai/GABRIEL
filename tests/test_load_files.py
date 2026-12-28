@@ -99,6 +99,36 @@ def test_load_direct_table_without_cache_does_not_create_copy(tmp_path):
     assert not (tmp_path / "gabriel_aggregated_content.csv").exists()
 
 
+@pytest.mark.parametrize("reset_files", [False, True])
+def test_load_missing_table_does_not_reuse_or_overwrite_cache(tmp_path, reset_files):
+    source = tmp_path / "requested.csv"
+    output = tmp_path / "output"
+    output.mkdir()
+    cache = output / "custom.csv"
+    cache.write_bytes(b"record_id\n999\n")
+
+    with pytest.raises(FileNotFoundError) as exc:
+        load(str(source), save_dir=str(output), save_name=cache.name, reset_files=reset_files)
+
+    assert exc.value.filename == str(source)
+    assert cache.read_bytes() == b"record_id\n999\n"
+
+
+def test_load_missing_table_does_not_create_cache(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        load(str(tmp_path / "missing.PARQUET"), modality="text")
+
+    assert not (tmp_path / "gabriel_aggregated_content.csv").exists()
+
+
+def test_load_table_suffix_directory_reuses_cache(tmp_path):
+    folder = tmp_path / "archive.csv"
+    folder.mkdir()
+    (folder / "gabriel_aggregated_content.csv").write_text("record_id\n42\n")
+
+    assert load(str(folder)).to_dict("list") == {"record_id": [42]}
+
+
 @pytest.mark.parametrize("modality", ["image", "audio", "pdf"])
 def test_load_direct_table_preserves_path_modality_cache(tmp_path, modality):
     source = tmp_path / "requested.csv"

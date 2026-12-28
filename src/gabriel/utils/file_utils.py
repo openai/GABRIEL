@@ -4,6 +4,7 @@ import importlib
 import math
 import os
 import re
+import stat
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 import pandas as pd
@@ -257,8 +258,9 @@ def load(
     reset_files:
         When ``False`` (default), an existing file at ``save_path`` is reused
         instead of being regenerated. Set to ``True`` to overwrite the file.
-        Direct tabular inputs in a textual modality are always read from the
-        requested file, regardless of this aggregate cache.
+        Direct tabular inputs in a textual modality are read from the requested
+        file. A missing table raises ``FileNotFoundError`` before the aggregate
+        cache is read or written.
     modality:
         Optional modality hint. ``"text"``, ``"entity"``, and ``"web"`` are
         treated as text; ``"image"``, ``"audio"``, and ``"pdf"`` collect file paths. When
@@ -271,15 +273,27 @@ def load(
     """
 
     folder_path = os.path.expanduser(os.path.expandvars(folder_path))
+    # Unlike isfile(), stat() propagates a missing input. A directory can
+    # still have a table suffix and should keep its usual cache behavior.
+    direct_table_input = (
+        os.path.splitext(folder_path)[1].lower() in TABULAR_EXTENSIONS
+        and (modality is None or _is_textual_modality(modality.lower()))
+        and stat.S_ISREG(os.stat(folder_path).st_mode)
+    )
     target_dir = _resolve_save_directory(folder_path, save_dir)
     save_path = os.path.join(target_dir, save_name)
 
-    direct_table_input = (
-        os.path.isfile(folder_path)
-        and os.path.splitext(folder_path)[1].lower() in TABULAR_EXTENSIONS
-        and (modality is None or _is_textual_modality(modality.lower()))
-    )
-    if os.path.exists(save_path) and not reset_files and not direct_table_input:
+    if direct_table_input:
+        logger.info(
+            "Input path %s is a tabular file; loading it without creating a copy.",
+            folder_path,
+        )
+        df = _read_tabular_file(folder_path)
+        print(df.head())
+        print(f"Loaded existing file from {folder_path}")
+        return df
+
+    if os.path.exists(save_path) and not reset_files:
         logger.info("Loading existing aggregated file from %s", save_path)
         df = _read_tabular_file(save_path)
         print(df.head())
@@ -312,15 +326,6 @@ def load(
                 warned_doc = True
         if ext == ".pdf":
             has_pdf = True
-        if is_textual and ext in TABULAR_EXTENSIONS:
-            logger.info(
-                "Input path %s is a tabular file; loading it without creating a copy.",
-                folder_path,
-            )
-            df = _read_tabular_file(folder_path)
-            print(df.head())
-            print(f"Loaded existing file from {folder_path}")
-            return df
         name = os.path.basename(folder_path)
         if ext != ".doc":
             warned_pdf, warned_image, warned_audio = _warn_for_media_mismatch(

@@ -4249,7 +4249,7 @@ async def get_all_responses(
             df = df.drop(columns=["Reasoning Summary"])
         # Only skip identifiers that previously succeeded so failures can be retried.
         # Older/hand-edited checkpoints can persist booleans as strings ("True",
-        # "true", "1", etc.). Normalize those values so resume works reliably.
+        # "true", "1", "1.0", etc.). Normalize those values so resume works reliably.
         if "Successful" in df.columns:
             success_raw = df["Successful"]
             success_mask = pd.Series(False, index=df.index)
@@ -4259,7 +4259,9 @@ async def get_all_responses(
                 success_raw.astype(str)
                 .str.strip()
                 .str.lower()
-                .isin({"true", "1", "yes", "y", "completed", "succeeded", "success"})
+                .isin(
+                    {"true", "1", "1.0", "yes", "y", "completed", "succeeded", "success"}
+                )
             )
             success_mask = success_mask | string_mask
             done = set(df.loc[success_mask, "Identifier"].astype(str))

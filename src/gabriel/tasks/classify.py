@@ -454,6 +454,7 @@ class Classify:
                     if pdfs:
                         prompt_pdfs_all[run_ident] = pdfs
 
+        kwargs.setdefault("print_example_prompt", True)
         df_resp_all = await get_all_responses(
             prompts=prompts_all,
             identifiers=ids_all,
@@ -467,7 +468,6 @@ class Classify:
             model=self.cfg.model,
             use_dummy=self.cfg.use_dummy,
             reasoning_effort=self.cfg.reasoning_effort,
-            print_example_prompt=True,
             **kwargs,
         )
         if not isinstance(df_resp_all, pd.DataFrame):

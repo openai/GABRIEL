@@ -753,6 +753,7 @@ class Codify:
         identifiers = [req.identifier for req in requests]
         id_to_request = {req.identifier: req for req in requests}
 
+        kwargs.setdefault("print_example_prompt", True)
         batch_df = await get_all_responses(
             prompts=prompts,
             identifiers=identifiers,
@@ -762,7 +763,6 @@ class Codify:
             json_mode=True,
             model=self.cfg.model,
             use_dummy=self.cfg.use_dummy,
-            print_example_prompt=True,
             reasoning_effort=self.cfg.reasoning_effort,
             prompt_images=prompt_images or None,
             prompt_audio=prompt_audio or None,
@@ -835,6 +835,8 @@ class Codify:
         additional_instructions: Optional[str],
         iteration: int,
         reset_files: bool,
+        *,
+        print_example_prompt: bool = True,
     ) -> Dict[int, Set[str]]:
         row_indices: List[int] = []
         remaining_texts: List[str] = []
@@ -883,6 +885,7 @@ class Codify:
             cls_df,
             column_name="text",
             reset_files=reset_files and iteration == 0,
+            print_example_prompt=print_example_prompt,
         )
 
         flagged: Dict[int, Set[str]] = {}
@@ -918,6 +921,7 @@ class Codify:
                 additional_instructions,
                 iteration=depth - 1,
                 reset_files=reset_files,
+                print_example_prompt=kwargs.get("print_example_prompt", True),
             )
             if not flagged:
                 break

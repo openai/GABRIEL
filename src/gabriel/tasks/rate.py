@@ -30,6 +30,7 @@ from ._run_utils import (
     load_run_metadata,
     resolve_attribute_batches,
     resolve_identifier_hash_bits,
+    validate_n_attributes_per_run,
     write_task_run_metadata,
 )
 
@@ -111,6 +112,8 @@ class Rate:
         **kwargs: Any,
     ) -> pd.DataFrame:
         """Return ``df`` with one column per attribute rating."""
+
+        validate_n_attributes_per_run(self.cfg.n_attributes_per_run)
 
         df_proc = df.reset_index(drop=True).copy()
         values = df_proc[column_name].tolist()

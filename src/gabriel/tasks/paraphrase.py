@@ -265,6 +265,11 @@ class Paraphrase:
             # (row, run) key and record whether it passed
             # validation.
             resp_map: Dict[Tuple[int, int], str] = {}
+            response_overrides = {
+                name: kwargs[name]
+                for name in ("response_fn", "get_all_responses_fn")
+                if kwargs.get(name) is not None
+            }
             await self._recursive_validate(
                 texts,
                 values,
@@ -272,6 +277,7 @@ class Paraphrase:
                 approval_map,
                 reset_files=reset_files,
                 max_rounds=max_rounds,
+                **response_overrides,
             )
 
         # Assemble the final columns.  When multiple runs are requested,
@@ -308,6 +314,7 @@ class Paraphrase:
         *,
         reset_files: bool = False,
         max_rounds: int,
+        **response_overrides: Any,
     ) -> None:
         """
         Generate and validate paraphrases for each passage using a
@@ -508,6 +515,7 @@ class Paraphrase:
                 use_dummy=self.cfg.use_dummy,
                 reset_files=reset_files,
                 reasoning_effort=self.cfg.reasoning_effort,
+                **response_overrides,
             )
 
             # Organise API responses by (row, run) so that
@@ -564,7 +572,10 @@ class Paraphrase:
             if cand_prompts:
                 cand_df = pd.DataFrame({"text": cand_prompts})
                 cand_res_df = await classifier.run(
-                    cand_df, column_name="text", reset_files=reset_files
+                    cand_df,
+                    column_name="text",
+                    reset_files=reset_files,
+                    **response_overrides,
                 )
             else:
                 cand_res_df = pd.DataFrame()

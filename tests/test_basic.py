@@ -2341,6 +2341,53 @@ def test_paraphrase_approval_column_recursive(monkeypatch, tmp_path):
     assert df["txt_revised_approved"].tolist() == [True, False]
 
 
+def test_paraphrase_recursive_forwards_response_overrides(monkeypatch, tmp_path):
+    calls = []
+
+    async def per_prompt(prompt):
+        raise AssertionError("The test should stop at the dispatch boundary.")
+
+    async def bulk_driver(*, prompts, identifiers):
+        raise AssertionError("The test should stop at the dispatch boundary.")
+
+    async def generate(*, identifiers, **kwargs):
+        calls.append(("generate", kwargs))
+        return pd.DataFrame(
+            {
+                "Identifier": identifiers,
+                "Response": [f"rewrite {identifier}" for identifier in identifiers],
+            }
+        )
+
+    async def validate(self, df, *, column_name, **kwargs):
+        calls.append(("validate", kwargs))
+        approved = len(calls) == 4
+        return df.assign(instructions_followed=approved)
+
+    monkeypatch.setattr("gabriel.tasks.paraphrase.get_all_responses", generate)
+    monkeypatch.setattr("gabriel.tasks.paraphrase.Classify.run", validate)
+
+    result = asyncio.run(
+        gabriel.paraphrase(
+            pd.DataFrame({"txt": ["hello"]}),
+            "txt",
+            instructions="reword",
+            save_dir=str(tmp_path),
+            n_rounds=2,
+            later_round_run_multiplier=1,
+            response_fn=per_prompt,
+            get_all_responses_fn=bulk_driver,
+        )
+    )
+
+    assert [stage for stage, _ in calls] == ["generate", "validate"] * 2
+    assert result["txt_revised"].tolist() == ["rewrite row_0_rev1_round1_cand0"]
+    assert result["txt_revised_approved"].tolist() == [True]
+    for stage, options in calls:
+        assert options.get("response_fn") is per_prompt, stage
+        assert options.get("get_all_responses_fn") is bulk_driver, stage
+
+
 def test_rank_pdf_round_and_catchup_forward_prompt_pdfs(monkeypatch, tmp_path):
     calls = []
 

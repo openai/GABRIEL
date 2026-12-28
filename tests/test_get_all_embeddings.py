@@ -217,3 +217,31 @@ def test_get_all_embeddings_loads_split_checkpoint_when_primary_missing(tmp_path
     captured = capsys.readouterr().out
     assert "Loaded 2 existing embeddings from split files" in captured
     assert result == {"x": [1.0], "y": [2.0]}
+
+
+@pytest.mark.parametrize(
+    "key, values, fallback, expected",
+    [
+        ("embedding", [1.0, 2.0], {}, [1.0, 2.0]),
+        ("embeddings", [0.0], {"vector": [9.0]}, [0.0]),
+        ("embedding", [], {"vector": [3.0]}, [3.0]),
+        ("vector", [4.0, 5.0], {}, [4.0, 5.0]),
+    ],
+)
+def test_get_all_embeddings_custom_driver_accepts_wrapped_numpy_vectors(
+    key, values, fallback, expected
+):
+    import numpy as np
+
+    async def custom_driver(texts, identifiers):
+        return {identifiers[0]: {**fallback, key: np.array(values)}}
+
+    result = asyncio.run(
+        get_all_embeddings(
+            texts=["alpha"],
+            get_all_embeddings_fn=custom_driver,
+            verbose=False,
+        )
+    )
+
+    assert result == {"alpha": expected}, result

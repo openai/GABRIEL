@@ -194,6 +194,30 @@ def test_get_all_embeddings_split_checkpoint_fallback_on_save_failure(tmp_path, 
     assert split_parts
 
 
+@pytest.mark.parametrize("failed_part", [1, 2])
+def test_failed_split_embedding_checkpoint_removes_incomplete_part(tmp_path, monkeypatch, failed_part):
+    save_path = tmp_path / "emb.pkl"
+    failed_path = tmp_path / f"emb_{failed_part}.pkl"
+    original_dump = openai_utils.pickle.dump
+
+    def flaky_dump(obj, file_obj, *args, **kwargs):
+        if file_obj.name == str(save_path):
+            raise OSError("simulated primary pickle failure")
+        if file_obj.name == str(failed_path):
+            file_obj.write(b"partial checkpoint")
+            raise OSError("simulated split pickle failure")
+        return original_dump(obj, file_obj, *args, **kwargs)
+
+    monkeypatch.setattr(openai_utils.pickle, "dump", flaky_dump)
+
+    with pytest.raises(OSError, match="Unable to save embedding checkpoint"):
+        openai_utils._save_embeddings_checkpoint(
+            {"a": [1.0], "b": [2.0]}, str(save_path), split_sizes=(1,)
+        )
+
+    assert list(tmp_path.glob("emb_*.pkl")) == []
+
+
 def test_get_all_embeddings_loads_split_checkpoint_when_primary_missing(tmp_path, capsys):
     save_path = tmp_path / "emb.pkl"
     split_one = tmp_path / "emb_1.pkl"

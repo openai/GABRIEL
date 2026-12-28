@@ -16,6 +16,27 @@ _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.S)
 JSON_LLM_MODEL = os.getenv("JSON_LLM_MODEL", TERRA)
 
 
+def _parse_container(cleaned: str) -> dict | list | None:
+    for parser in (json.loads, ast.literal_eval):
+        try:
+            out = parser(cleaned)
+            if isinstance(out, (dict, list)):
+                return out
+        except Exception:
+            pass
+
+    # attempt to strip `//` and `/* */` style comments before parsing
+    try:
+        no_line_comments = re.sub(r"(?<!:)//.*$", "", cleaned, flags=re.MULTILINE)
+        no_comments = re.sub(r"/\*.*?\*/", "", no_line_comments, flags=re.S)
+        out = json.loads(no_comments)
+        if isinstance(out, (dict, list)):
+            return out
+    except Exception:
+        pass
+    return None
+
+
 def _parse_json(txt: Any) -> Union[dict, list]:
     """Strict JSON parsing with common cleaning heuristics."""
     if isinstance(txt, dict):
@@ -39,27 +60,17 @@ def _parse_json(txt: Any) -> Union[dict, list]:
     ):
         cleaned = cleaned[1:-1].strip()
 
+    # Fences can be literal text in a value. Prefer the complete container.
+    out = _parse_container(cleaned)
+    if out is not None:
+        return out
+
     m = _JSON_FENCE_RE.search(cleaned)
     if m:
         cleaned = m.group(1).strip()
-
-    for parser in (json.loads, ast.literal_eval):
-        try:
-            out = parser(cleaned)
-            if isinstance(out, (dict, list)):
-                return out
-        except Exception:
-            pass
-
-    # attempt to strip `//` and `/* */` style comments before parsing
-    try:
-        no_line_comments = re.sub(r"(?<!:)//.*$", "", cleaned, flags=re.MULTILINE)
-        no_comments = re.sub(r"/\*.*?\*/", "", no_line_comments, flags=re.S)
-        out = json.loads(no_comments)
-        if isinstance(out, (dict, list)):
+        out = _parse_container(cleaned)
+        if out is not None:
             return out
-    except Exception:
-        pass
 
     brace = re.search(r"\{[\s\S]*\}", cleaned)
     if brace:

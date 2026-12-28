@@ -57,6 +57,49 @@ def test_resume_treats_string_success_values_as_completed(tmp_path):
     assert len(df) == 3
 
 
+def test_resume_keeps_numeric_success_in_mixed_status_column(tmp_path, monkeypatch):
+    save_path = tmp_path / "mixed-status.csv"
+    identifiers = ["001", "002", "003", "004", "005", "006"]
+    pd.DataFrame(
+        {
+            "Identifier": identifiers[:5],
+            "Response": ['["cached"]', '["cached"]', "", "", ""],
+            "Successful": [1.0, "true", 0.0, "false", None],
+        }
+    ).to_csv(save_path, index=False)
+
+    class ResumePlanned(Exception):
+        pass
+
+    def capture_pending_prompts(prompts, *, sample_size=None, **kwargs):
+        if sample_size is not None:
+            raise ResumePlanned(list(prompts))
+        return {}
+
+    async def should_not_run(prompt, **kwargs):
+        raise AssertionError("The replay should stop before invoking the responder.")
+
+    monkeypatch.setattr(openai_utils, "_estimate_dataset_stats", capture_pending_prompts)
+    monkeypatch.setattr(openai_utils, "_estimate_cost", lambda *args, **kwargs: None)
+    monkeypatch.setattr(openai_utils, "_get_tokenizer", lambda _model: None)
+
+    try:
+        asyncio.run(
+            openai_utils.get_all_responses(
+                prompts=identifiers,
+                identifiers=identifiers,
+                save_path=str(save_path),
+                response_fn=should_not_run,
+                skip_tail_fails=False,
+                verbose=False,
+            )
+        )
+    except ResumePlanned as plan:
+        assert plan.args[0] == ["003", "004", "005", "006"]
+    else:
+        raise AssertionError("Expected failed, unset and new rows in the retry plan.")
+
+
 def test_resume_skip_tail_fails_returns_checkpoint_without_retry(tmp_path, capsys):
     save_path = tmp_path / "out.csv"
     total_rows = 5_001

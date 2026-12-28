@@ -245,3 +245,20 @@ def test_get_all_embeddings_custom_driver_accepts_wrapped_numpy_vectors(
     )
 
     assert result == {"alpha": expected}, result
+
+
+def test_get_all_embeddings_custom_driver_accepts_series_vector_fallback():
+    import pandas as pd
+
+    async def custom_driver(texts, identifiers):
+        return {identifiers[0]: {"vector": pd.Series([1.0, 2.0])}}
+
+    result = asyncio.run(
+        get_all_embeddings(
+            texts=["alpha"],
+            get_all_embeddings_fn=custom_driver,
+            verbose=False,
+        )
+    )
+
+    assert result == {"alpha": [1.0, 2.0]}, result

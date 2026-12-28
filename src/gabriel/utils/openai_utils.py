@@ -3494,13 +3494,15 @@ def _normalize_embedding_result(result: Any) -> List[float]:
 
     embedding_obj: Any = None
     if isinstance(result, dict):
-        for key in ("embedding", "embeddings", "vector"):
+        for key in ("embedding", "embeddings"):
             embedding_obj = result.get(key)
             if isinstance(embedding_obj, np.ndarray) and embedding_obj.ndim == 1:
                 if embedding_obj.size > 0:
                     break
             elif embedding_obj:
                 break
+        else:
+            embedding_obj = result.get("vector")
     elif isinstance(result, tuple):
         seq = list(result)
         embedding_obj = seq[0] if seq else None

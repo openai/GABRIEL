@@ -28,6 +28,7 @@ from ._run_utils import (
     load_run_metadata,
     resolve_attribute_batches,
     resolve_identifier_hash_bits,
+    validate_n_attributes_per_run,
     write_task_run_metadata,
 )
 
@@ -177,6 +178,8 @@ class Classify:
                 )
         elif column_name is None:
             raise ValueError("column_name is required when differentiate is False")
+
+        validate_n_attributes_per_run(self.cfg.n_attributes_per_run)
 
         df_proc = df.reset_index(drop=True).copy()
         base_name = os.path.splitext(self.cfg.file_name)[0]

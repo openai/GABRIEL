@@ -26,6 +26,7 @@ from ._run_utils import (
     load_run_metadata,
     resolve_attribute_batches,
     resolve_identifier_hash_bits,
+    validate_n_attributes_per_run,
     write_task_run_metadata,
 )
 
@@ -150,6 +151,8 @@ class Extract:
         types: Optional[Dict[str, Any]] = None,
         **kwargs: Any,
     ) -> pd.DataFrame:
+        validate_n_attributes_per_run(self.cfg.n_attributes_per_run)
+
         df_proc = df.reset_index(drop=True).copy()
         input_columns = list(df_proc.columns)
         base_name = os.path.splitext(self.cfg.file_name)[0]

@@ -238,6 +238,13 @@ def _chunk_items(items: Sequence[T], n: Optional[int]) -> List[List[T]]:
     return [list(items[i : i + n]) for i in range(0, len(items), n)]
 
 
+def validate_n_attributes_per_run(requested_n: Optional[int]) -> None:
+    if requested_n is not None and (
+        not isinstance(requested_n, int) or requested_n < 1
+    ):
+        raise ValueError("n_attributes_per_run must be None or an integer >= 1")
+
+
 def resolve_attribute_batches(
     *,
     task_name: str,
@@ -250,10 +257,7 @@ def resolve_attribute_batches(
     item_lookup = {name: value for name, value in items}
     attr_names = [name for name, _ in items]
 
-    if requested_n is not None and (
-        not isinstance(requested_n, int) or requested_n < 1
-    ):
-        raise ValueError("n_attributes_per_run must be None or an integer >= 1")
+    validate_n_attributes_per_run(requested_n)
 
     if attr_names and not reset_files:
         saved_batches = metadata.get("attribute_batches")

@@ -2833,12 +2833,8 @@ async def get_all_embeddings(
                 "Both get_all_embeddings_fn and embedding_fn were supplied; "
                 "deferring to get_all_embeddings_fn and ignoring embedding_fn."
             )
-        candidate = get_all_embeddings_fn
-        underlying_callable: Callable[..., Any] = candidate
-        if isinstance(underlying_callable, functools.partial):
-            underlying_callable = underlying_callable.func  # type: ignore[attr-defined]
         try:
-            sig = inspect.signature(underlying_callable)
+            sig = inspect.signature(get_all_embeddings_fn)
         except (TypeError, ValueError):
             sig = None
         accepts_var_kw = any(

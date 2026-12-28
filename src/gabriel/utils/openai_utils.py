@@ -3921,6 +3921,12 @@ async def get_all_responses(
                 "Custom get_all_responses_fn must return a DataFrame containing 'Identifier' and 'Response' columns."
             )
         return result
+
+    if len(prompts) != len(identifiers):
+        raise ValueError(
+            "prompts and identifiers must have the same length "
+            f"(got {len(prompts)} prompts and {len(identifiers)} identifiers)."
+        )
     if message_verbose:
         print("Initializing model calls and loading data...")
     if api_key is not None:

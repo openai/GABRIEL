@@ -1,4 +1,5 @@
 import asyncio
+from functools import partial
 
 import pytest
 
@@ -150,6 +151,33 @@ def test_get_all_embeddings_custom_driver_receives_kwargs(tmp_path):
     assert calls[0]["extra"] == "value"
     assert calls[0]["kwargs"]["save_path"] == save_path
     assert result == {"alpha": [0.0], "beta": [1.0]}
+
+
+@pytest.mark.parametrize("binds_model", [False, True], ids=["context", "model"])
+def test_get_all_embeddings_custom_driver_respects_partial_binding(tmp_path, binds_model):
+    calls = []
+
+    async def driver_with_context(context, /, texts, identifiers):
+        calls.append((context, texts, identifiers))
+        return {identifier: [1, 2] for identifier in identifiers}
+
+    async def driver_with_model(model, /, texts, identifiers):
+        return await driver_with_context(model, texts, identifiers)
+
+    driver = driver_with_model if binds_model else driver_with_context
+    result = asyncio.run(
+        get_all_embeddings(
+            texts=["alpha"],
+            identifiers=["row-1"],
+            model="wrapper-model",
+            get_all_embeddings_fn=partial(driver, "bound-driver"),
+            save_path=str(tmp_path / "emb.pkl"),
+            verbose=False,
+        )
+    )
+
+    assert calls == [("bound-driver", ["alpha"], ["row-1"])]
+    assert result == {"row-1": [1.0, 2.0]}
 
 
 def test_get_all_embeddings_custom_driver_requires_identifiers(tmp_path):

@@ -2610,8 +2610,8 @@ def _save_embeddings_checkpoint(
                 chunk_dict = dict(items[start:stop])
                 part_path = f"{stem}_{idx + 1}{suffix}"
                 with open(part_path, "wb") as f:
+                    saved_parts.append(part_path)
                     pickle.dump(chunk_dict, f)
-                saved_parts.append(part_path)
         except Exception as split_exc:
             split_failure = split_exc
             for part_path in saved_parts:

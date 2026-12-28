@@ -531,7 +531,10 @@ class Ideate:
         if mapped_id_col in dedup_df.columns and "_dedup_id" in dedup_df.columns:
             rep_mask = dedup_df["_dedup_id"] == dedup_df[mapped_id_col]
             rep_mask |= dedup_df["_dedup_id"].isna() & dedup_df[mapped_id_col].isna()
-            dedup_df = dedup_df.loc[rep_mask].copy()
+            representatives = dedup_df.loc[rep_mask]
+            representative_ids = representatives[mapped_id_col]
+            keep = representative_ids.isna() | ~representative_ids.duplicated()
+            dedup_df = representatives.loc[keep].copy()
             print(
                 "[Ideate] Collapsed to "
                 f"{len(dedup_df)} representative rows after deduplication."

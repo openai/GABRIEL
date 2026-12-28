@@ -1769,7 +1769,9 @@ def bar_plot(
         asymmetric bars, a string (``"std"``, ``"sem"``, ``"ci90"``,
         ``"ci95"``, ``"ci99"``) to compute errors from ``data``, or pass
         ``True`` to automatically display 95% confidence intervals when
-        ``data`` is supplied.
+        ``data`` is supplied. For pre-computed bars, use the input category
+        order for error magnitudes. If ``category_order`` selects a subset, you
+        can also supply magnitudes for only the displayed bars in display order.
     excess_* : optional
         Match the ``regression_plot`` excess arguments, enabling automated
         rolling difference/ratio/percent-change calculations before
@@ -2035,10 +2037,11 @@ def bar_plot(
             ordered_indices = [index_map[cat] for cat in desired]
             category_keys = [category_keys[idx] for idx in ordered_indices]
             bar_matrix = [bar_matrix[idx] for idx in ordered_indices]
+        error_bar_lengths = {len(raw_values), len(bar_matrix)}
         if isinstance(error_bars, dict):
             lower = list(error_bars.get("lower", []))
             upper = list(error_bars.get("upper", []))
-            if len(lower) != len(bar_matrix) or len(upper) != len(bar_matrix):
+            if len(lower) != len(upper) or len(lower) not in error_bar_lengths:
                 raise ValueError("Asymmetric error bars must match the number of bars.")
             error_array = np.vstack([
                 np.abs(np.asarray(lower, dtype=float)),
@@ -2048,9 +2051,15 @@ def bar_plot(
             error_array = None
         else:
             array = np.asarray(list(error_bars), dtype=float)
-            if array.shape[0] != len(bar_matrix):
+            if array.shape[0] not in error_bar_lengths:
                 raise ValueError("error_bars iterable length must match the number of bars.")
             error_array = np.abs(array)
+        if (
+            category_order is not None
+            and error_array is not None
+            and error_array.shape[-1] == len(raw_values)
+        ):
+            error_array = error_array[..., ordered_indices]
         if resolved_series_labels is None and n_series > 1:
             resolved_series_labels = [f"Series {idx + 1}" for idx in range(n_series)]
 
